@@ -1,0 +1,416 @@
+import {
+  STATEMENT_SCHEMA,
+  ROW_MAP,
+  buildForecast,
+  computeMarketMultiples,
+  formatCell,
+  formatMultiple,
+  formatNumber,
+  formatPercent,
+  getCurrencySymbol,
+  getForecastYears,
+  getSeries,
+  getShortUnitLabel,
+  getValue,
+} from '../finance/engine.ts';
+import { HISTORICAL_YEARS, type CompanyProfile, type SeriesKey } from '../finance/types.ts';
+import { CHART_PALETTE, ComboChart, MultiLineChart, Sparkline, StackedPercentChart } from './Charts.tsx';
+
+function isSafeSourceUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function DashboardView({ company }: { company: CompanyProfile }) {
+  const inputs = company.inputs;
+  const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
+  const fcYears = getForecastYears(histYears);
+  const n = histYears.length - 1;
+  const latestYr = histYears[n] ?? 'FY24';
+  const sym = getCurrencySymbol(company.currency);
+
+  const rev = getSeries(inputs, 'rev', histYears.length);
+  const ebitda = getSeries(inputs, 'ebitda', histYears.length);
+  const pat = getSeries(inputs, 'pat', histYears.length);
+  const fcf = getSeries(inputs, 'fcf', histYears.length);
+  const ebitdamPct = getSeries(inputs, 'ebitdam', histYears.length).map((v) => v * 100);
+  const roeSeries = getSeries(inputs, 'roe', histYears.length);
+  const ndSeries = getSeries(inputs, 'nd', histYears.length);
+  const deSeries = getSeries(inputs, 'de', histYears.length);
+
+  const revGrowthYoY = (rev[n] / rev[n - 1] - 1) * 100;
+  const patGrowthYoY = (pat[n] / pat[n - 1] - 1) * 100;
+  const marginDelta = ebitdamPct[n] - ebitdamPct[n - 1];
+  const roeDelta = roeSeries[n] - roeSeries[n - 1];
+  const ndImprovement = ndSeries[n - 1] - ndSeries[n];
+  const fcfDelta = fcf[n] - fcf[n - 1];
+
+  const forecast = buildForecast(inputs, company.assumptions, n, histYears);
+  const multiples = computeMarketMultiples(inputs, company.assumptions, n);
+  const unitShort = getShortUnitLabel(company.unitLabel);
+  const combinedYears = [...histYears, ...fcYears];
+
+  const kpis = [
+    {
+      label: `Revenue ${latestYr}`,
+      value: `${sym}${formatNumber(rev[n], company.currency)}`,
+      positive: revGrowthYoY >= 0,
+      deltaText: `${formatPercent(revGrowthYoY)} YoY`,
+      series: rev,
+      color: CHART_PALETTE[0],
+    },
+    {
+      label: 'EBITDA margin',
+      value: formatPercent(ebitdamPct[n]),
+      positive: marginDelta >= 0,
+      deltaText: `${marginDelta >= 0 ? '+' : ''}${marginDelta.toFixed(1)} pts`,
+      series: ebitdamPct,
+      color: CHART_PALETTE[1],
+    },
+    {
+      label: 'Net profit',
+      value: `${sym}${formatNumber(pat[n], company.currency)}`,
+      positive: patGrowthYoY >= 0,
+      deltaText: `${formatPercent(patGrowthYoY)} YoY`,
+      series: pat,
+      color: CHART_PALETTE[2],
+    },
+    {
+      label: 'ROE',
+      value: formatPercent(roeSeries[n] * 100),
+      positive: roeDelta >= 0,
+      deltaText: `${roeDelta >= 0 ? '+' : ''}${(roeDelta * 100).toFixed(1)} pts`,
+      series: roeSeries,
+      color: CHART_PALETTE[3],
+    },
+    {
+      label: 'Net debt / EBITDA',
+      value: formatMultiple(ndSeries[n]),
+      positive: ndImprovement >= 0,
+      deltaText: `${ndImprovement >= 0 ? '-' : '+'}${Math.abs(ndImprovement).toFixed(2)}x`,
+      series: ndSeries,
+      color: CHART_PALETTE[0],
+    },
+    {
+      label: 'Free cash flow',
+      value: `${sym}${formatNumber(fcf[n], company.currency)}`,
+      positive: fcfDelta >= 0,
+      deltaText: `${fcfDelta >= 0 ? '+' : ''}${formatNumber(fcfDelta, company.currency)}`,
+      series: fcf,
+      color: CHART_PALETTE[1],
+    },
+  ];
+
+  const costStructure = [
+    { name: 'COGS / Materials', color: CHART_PALETTE[0], values: histYears.map((_, i) => (inputs.mat[i] / inputs.rev[i]) * 100) },
+    { name: 'Employee', color: CHART_PALETTE[1], values: histYears.map((_, i) => (inputs.emp[i] / inputs.rev[i]) * 100) },
+    { name: 'Other opex', color: CHART_PALETTE[2], values: histYears.map((_, i) => (inputs.oox[i] / inputs.rev[i]) * 100) },
+    { name: 'D&A', color: CHART_PALETTE[4], values: histYears.map((_, i) => (inputs.da[i] / inputs.rev[i]) * 100) },
+    { name: 'EBIT', color: CHART_PALETTE[3], values: histYears.map((_, i) => (getValue(inputs, 'ebit', i) / inputs.rev[i]) * 100) },
+  ];
+
+  const dupontRows: Array<{ label: string; values: string[] }> = [
+    { label: 'Net margin', values: histYears.map((_, i) => formatPercent(getValue(inputs, 'patm', i) * 100)) },
+    { label: 'Asset turnover', values: histYears.map((_, i) => formatMultiple(getValue(inputs, 'at', i))) },
+    { label: 'Equity multiplier', values: histYears.map((_, i) => formatMultiple(getValue(inputs, 'ta', i) / inputs.equity[i])) },
+    { label: 'ROE', values: histYears.map((_, i) => formatPercent(getValue(inputs, 'roe', i) * 100)) },
+  ];
+
+  const ratioGroups: Array<{
+    group: string;
+    items: Array<{ label: string; values: number[]; mode?: 'p' | 'x' } | SeriesKey>;
+  }> = [
+    {
+      group: 'Growth',
+      items: [
+        { label: 'Revenue growth', values: rev.map((v, i) => (i ? v / rev[i - 1] - 1 : NaN)), mode: 'p' },
+        { label: 'EBITDA growth', values: ebitda.map((v, i) => (i ? v / ebitda[i - 1] - 1 : NaN)), mode: 'p' },
+        { label: 'PAT growth', values: pat.map((v, i) => (i ? v / pat[i - 1] - 1 : NaN)), mode: 'p' },
+      ],
+    },
+    { group: 'Profitability', items: ['ebitdam', 'ebitm', 'roe', 'roce'] },
+    { group: 'Liquidity', items: ['cr', 'qr'] },
+    { group: 'Leverage', items: ['de', 'ic', 'nd'] },
+    { group: 'Efficiency', items: ['at', 'it'] },
+    { group: 'Cash flow', items: ['cfo', 'fcf'] },
+  ];
+
+  const safeSources = (company.sourceUrls ?? []).filter((s) => isSafeSourceUrl(s.url));
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2>Dashboard</h2>
+        <span className="text-xs text-[#8a8a95]">
+          {company.name} ({company.ticker}{company.exchange ? ` · ${company.exchange}` : ''}) · {company.accountingStandard} ·{' '}
+          {company.isIllustrativeDemo
+            ? 'Illustrative demo dataset'
+            : safeSources.length > 0
+              ? 'Web market intelligence'
+              : 'Uploaded company data'}
+        </span>
+      </div>
+
+      {safeSources.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-[#8e8e9a]">
+          <span className="text-white font-medium">Filing & web sources:</span>
+          {safeSources.slice(0, 5).map((src) => (
+            <a
+              key={src.url}
+              href={src.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline decoration-[#3a3a46] hover:text-white truncate max-w-[220px]"
+              title={src.title}
+            >
+              {src.title}
+            </a>
+          ))}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-2.5 my-3">
+        {kpis.map((kpi) => (
+          <div key={kpi.label} className="panel px-3 py-2.5">
+            <div className="text-xs text-[#8e8e9a] whitespace-nowrap">{kpi.label}</div>
+            <div className="text-[20px] font-semibold num my-0.5 text-white">{kpi.value}</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-[11px] num whitespace-nowrap ${kpi.positive ? 'up' : 'dn'}`}>
+                {kpi.positive ? '▲' : '▼'} {kpi.deltaText}
+              </span>
+              <Sparkline values={kpi.series} color={kpi.color} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="panel px-3 py-2.5 mb-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+        <div className="text-[11px] uppercase tracking-wider text-white font-semibold">
+          Market multiples
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+          <div>
+            <span className="text-[#8a8a95] mr-1.5">Share price</span>
+            <span className="num font-semibold text-[#ecece9]">
+              {sym}
+              {formatNumber(company.assumptions.px, company.currency)}
+            </span>
+          </div>
+          <div>
+            <span className="text-[#8a8a95] mr-1.5">Market cap</span>
+            <span className="num font-semibold text-[#ecece9]">
+              {sym}
+              {formatNumber(multiples.marketCap, company.currency)} {unitShort}
+            </span>
+          </div>
+          <div>
+            <span className="text-[#8a8a95] mr-1.5">P/E</span>
+            <span className="num font-semibold text-[#ecece9]">{formatMultiple(multiples.peRatio)}</span>
+          </div>
+          <div>
+            <span className="text-[#8a8a95] mr-1.5">P/B</span>
+            <span className="num font-semibold text-[#ecece9]">{formatMultiple(multiples.pbRatio)}</span>
+          </div>
+          <div>
+            <span className="text-[#8a8a95] mr-1.5">EV / EBITDA</span>
+            <span className="num font-semibold text-[#ecece9]">{formatMultiple(multiples.evToEbitda)}</span>
+          </div>
+          {typeof company.marketMetrics?.beta === 'number' && (
+            <div>
+              <span className="text-[#8a8a95] mr-1.5">Beta (1Y)</span>
+              <span className="num font-semibold text-[#ecece9]">
+                {company.marketMetrics.beta.toFixed(2)}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-12 gap-2.5">
+        <div className="panel col-span-12 lg:col-span-8">
+          <div className="ph">
+            Revenue and EBITDA
+            <span>{sym} {company.unitLabel} · shaded = {company.assumptions.sc} forecast</span>
+          </div>
+          <div className="pb">
+            <ComboChart
+              labels={combinedYears}
+              bars={[
+                { name: 'Revenue', color: CHART_PALETTE[0], values: [...rev, ...forecast.map((x) => x.rev)] },
+                { name: 'EBITDA', color: CHART_PALETTE[1], values: [...ebitda, ...forecast.map((x) => x.ebitda)] },
+              ]}
+              line={{
+                name: 'EBITDA margin',
+                color: CHART_PALETTE[3],
+                values: [...ebitdamPct, ...forecast.map((x) => x.mg)],
+              }}
+              forecastStartIndex={histYears.length}
+              currency={company.currency}
+              ariaLabel={`Revenue and EBITDA ${histYears.length}-year actual and ${fcYears.length}-year forecast combo chart`}
+            />
+          </div>
+        </div>
+
+        <div className="panel col-span-12 lg:col-span-4">
+          <div className="ph">
+            Cost structure
+            <span>% of revenue</span>
+          </div>
+          <div className="pb">
+            <StackedPercentChart
+              labels={histYears}
+              series={costStructure}
+              ariaLabel={`${histYears.length}-year cost structure breakdown`}
+            />
+          </div>
+        </div>
+
+        <div className={`panel col-span-12 md:col-span-6 ${histYears.length > 6 ? 'lg:col-span-6' : 'lg:col-span-3'}`}>
+          <div className="ph">
+            Cash flow vs profit
+            <span>{sym} {company.unitLabel}</span>
+          </div>
+          <div className="pb">
+            <ComboChart
+              labels={histYears}
+              bars={[
+                { name: 'Net profit', color: CHART_PALETTE[2], values: pat },
+                { name: 'Operating cash flow', color: CHART_PALETTE[1], values: inputs.cfo },
+                { name: 'Free cash flow', color: CHART_PALETTE[3], values: fcf },
+              ]}
+              currency={company.currency}
+              ariaLabel="Cash flow versus net profit"
+            />
+          </div>
+        </div>
+
+        <div className={`panel col-span-12 md:col-span-6 ${histYears.length > 6 ? 'lg:col-span-6' : 'lg:col-span-4'}`}>
+          <div className="ph">
+            Leverage
+            <span>times</span>
+          </div>
+          <div className="pb">
+            <MultiLineChart
+              labels={histYears}
+              series={[
+                { name: 'Debt / equity', color: CHART_PALETTE[0], values: deSeries },
+                { name: 'Net debt / EBITDA', color: CHART_PALETTE[4], values: ndSeries },
+              ]}
+              zeroBase
+              formatValue={formatMultiple}
+              ariaLabel="Debt to equity and net debt to EBITDA trend"
+            />
+          </div>
+        </div>
+
+        <div className={`panel col-span-12 ${histYears.length > 6 ? 'lg:col-span-12' : 'lg:col-span-5'}`}>
+          <div className="ph">
+            DuPont ROE
+            <span>decomposition</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="fs-table num text-[12px]">
+              <thead>
+                <tr>
+                  <th style={{ padding: '6px 8px' }} />
+                  {histYears.map((y) => (
+                    <th key={y} style={{ padding: '6px 6px' }}>{y}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {dupontRows.map((row) => (
+                  <tr key={row.label} className={row.label === 'ROE' ? 'b' : ''}>
+                    <td style={{ padding: '6px 8px' }}>{row.label}</td>
+                    {row.values.map((val, i) => (
+                      <td key={i} style={{ padding: '6px 6px' }}>{val}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="panel col-span-12">
+          <div className="ph">
+            Ratio analysis
+            <span>{histYears.length}-year ({histYears[0]}–{latestYr}) · liquidity uses proxy current items</span>
+          </div>
+          <div className="overflow-auto max-h-[60vh]">
+            <table className="fs-table num">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  {histYears.map((y) => (
+                    <th key={y}>{y}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {ratioGroups.map((grp) => (
+                  <FragmentGroup
+                    key={grp.group}
+                    group={grp.group}
+                    items={grp.items}
+                    inputs={inputs}
+                    currency={company.currency}
+                    yearCount={histYears.length}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FragmentGroup({
+  group,
+  items,
+  inputs,
+  currency,
+  yearCount,
+}: {
+  group: string;
+  items: Array<{ label: string; values: number[]; mode?: 'p' | 'x' } | SeriesKey>;
+  inputs: CompanyProfile['inputs'];
+  currency: string;
+  yearCount: number;
+}) {
+  return (
+    <>
+      <tr className="h">
+        <td colSpan={yearCount + 1}>{group}</td>
+      </tr>
+      {items.map((item) => {
+        if (typeof item === 'string') {
+          const def = ROW_MAP[item] ?? STATEMENT_SCHEMA.find((r) => r.id === item);
+          const vals = getSeries(inputs, item, yearCount);
+          return (
+            <tr key={item}>
+              <td>{def?.l ?? item}</td>
+              {vals.map((v, i) => (
+                <td key={i}>{formatCell({ m: def?.m }, v, currency)}</td>
+              ))}
+            </tr>
+          );
+        }
+        return (
+          <tr key={item.label}>
+            <td>{item.label}</td>
+            {item.values.map((v, i) => (
+              <td key={i}>{formatCell({ m: item.mode }, v, currency)}</td>
+            ))}
+          </tr>
+        );
+      })}
+    </>
+  );
+}

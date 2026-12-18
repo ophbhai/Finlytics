@@ -1,0 +1,471 @@
+import { useState, type MouseEvent } from 'react';
+import { formatNumber, getCurrencySymbol } from '../finance/engine.ts';
+
+export const CHART_PALETTE = ['#60a5fa', '#2dd4bf', '#a78bfa', '#ffffff', '#f87171'] as const;
+
+interface SeriesBar {
+  name: string;
+  color: string;
+  values: number[];
+}
+
+interface SeriesLine {
+  name: string;
+  color: string;
+  values: number[];
+  dashed?: boolean;
+}
+
+interface TooltipState {
+  text: string;
+  x: number;
+  y: number;
+}
+
+function Legend({ items }: { items: Array<{ name: string; color: string }> }) {
+  return (
+    <div className="flex flex-wrap gap-3 text-xs text-[#8a8a95] mb-1.5">
+      {items.map((item) => (
+        <span key={item.name} className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-[2px]"
+            style={{ backgroundColor: item.color }}
+          />
+          {item.name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function FloatingTip({ tip }: { tip: TooltipState | null }) {
+  if (!tip) return null;
+  const left = typeof window !== 'undefined' ? Math.min(tip.x + 14, window.innerWidth - 190) : tip.x + 14;
+  return (
+    <div
+      className="fixed z-50 pointer-events-none bg-[#101015] border border-[#2c2c34] rounded-[6px] px-2.5 py-1.5 text-xs whitespace-pre text-[#ecece9] shadow-lg"
+      style={{ left, top: tip.y + 14 }}
+    >
+      {tip.text}
+    </div>
+  );
+}
+
+export function Sparkline({ values, color }: { values: number[]; color: string }) {
+  const clean = values.map((v) => (Number.isFinite(v) ? v : 0));
+  const lo = Math.min(...clean);
+  const hi = Math.max(...clean);
+  const span = hi - lo || 1;
+  const step = clean.length > 1 ? 80 / (clean.length - 1) : 80;
+  const points = clean.map((v, i) => `${i * step},${22 - ((v - lo) / span) * 20}`).join(' ');
+
+  return (
+    <svg viewBox="0 0 80 24" width={80} height={24} aria-hidden="true">
+      <polyline fill="none" stroke={color} strokeWidth={1.6} points={points} />
+    </svg>
+  );
+}
+
+export function ComboChart({
+  labels,
+  bars,
+  line,
+  forecastStartIndex,
+  currency = 'INR',
+  ariaLabel,
+}: {
+  labels: string[];
+  bars: SeriesBar[];
+  line?: SeriesLine;
+  forecastStartIndex?: number;
+  currency?: string;
+  ariaLabel: string;
+}) {
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const maxVal = Math.max(1, ...bars.flatMap((q) => q.values.map((v) => (Number.isFinite(v) ? v : 0)))) * 1.1;
+  const W = 640;
+  const H = 228;
+  const l = maxVal >= 100_000 ? 60 : maxVal >= 1000 ? 50 : 42;
+  const r = line ? 42 : 12;
+  const t = 12;
+  const b = 22;
+  const pw = W - l - r;
+  const ph = H - t - b;
+  const n = labels.length || 1;
+  const gw = pw / n;
+  const k = bars.length || 1;
+  const bw = Math.min(24, (gw * 0.75) / k);
+
+  const lineLo = line ? Math.min(...line.values) - 1 : 0;
+  const lineHi = line ? Math.max(...line.values) + 1 : 1;
+  const lineSpan = lineHi - lineLo || 1;
+  const lineY = (v: number) => t + ph - ((v - lineLo) / lineSpan) * ph;
+
+  const handleMove = (e: MouseEvent<SVGRectElement>, text: string) => {
+    setTip({ text, x: e.clientX, y: e.clientY });
+  };
+
+  return (
+    <div>
+      <Legend items={[...bars, ...(line ? [line] : [])]} />
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={ariaLabel}>
+        {[0, 1, 2, 3, 4].map((i) => {
+          const y = t + ph * (1 - i / 4);
+          return (
+            <g key={i}>
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
+                {formatNumber((maxVal * i) / 4, currency)}
+              </text>
+            </g>
+          );
+        })}
+
+        {forecastStartIndex != null && forecastStartIndex < n && (
+          <rect
+            x={l + gw * forecastStartIndex}
+            y={t}
+            width={gw * (n - forecastStartIndex)}
+            height={ph}
+            fill="#ffffff"
+            opacity={0.045}
+          />
+        )}
+
+        {labels.map((label, i) => (
+          <g key={label}>
+            {bars.map((bar, j) => {
+              const raw = Number.isFinite(bar.values[i]) ? Math.max(0, bar.values[i]) : 0;
+              const h = (raw / maxVal) * ph;
+              const x = l + gw * i + (gw - bw * k) / 2 + bw * j;
+              const isForecast = forecastStartIndex != null && i >= forecastStartIndex;
+              return (
+                <rect
+                  key={bar.name}
+                  x={x}
+                  y={t + ph - h}
+                  width={Math.max(2, bw - 2)}
+                  height={h}
+                  fill={bar.color}
+                  rx={2}
+                  opacity={isForecast ? 0.55 : 1}
+                />
+              );
+            })}
+            <text x={l + gw * i + gw / 2} y={H - 6} className="ax" textAnchor="middle">
+              {label}
+            </text>
+          </g>
+        ))}
+
+        {line && (
+          <g>
+            <polyline
+              fill="none"
+              stroke={line.color}
+              strokeWidth={2}
+              points={line.values
+                .map((v, i) => `${l + gw * i + gw / 2},${lineY(v)}`)
+                .join(' ')}
+            />
+            {line.values.map((v, i) => (
+              <circle
+                key={i}
+                cx={l + gw * i + gw / 2}
+                cy={lineY(v)}
+                r={3}
+                fill={line.color}
+              />
+            ))}
+            <text x={W - r + 5} y={t + 8} className="ax num">
+              {lineHi.toFixed(0)}%
+            </text>
+            <text x={W - r + 5} y={t + ph} className="ax num">
+              {lineLo.toFixed(0)}%
+            </text>
+          </g>
+        )}
+
+        {labels.map((label, i) => {
+          const text = [
+            label,
+            ...bars.map((b) => `${b.name}: ${formatNumber(b.values[i], currency)}`),
+            ...(line ? [`${line.name}: ${line.values[i].toFixed(1)}%`] : []),
+          ].join('\n');
+          return (
+            <rect
+              key={`hit-${label}`}
+              className="hit"
+              x={l + gw * i}
+              y={t}
+              width={gw}
+              height={ph}
+              onMouseMove={(e) => handleMove(e, text)}
+              onMouseLeave={() => setTip(null)}
+            />
+          );
+        })}
+      </svg>
+      <FloatingTip tip={tip} />
+    </div>
+  );
+}
+
+export function MultiLineChart({
+  labels,
+  series,
+  zeroBase = false,
+  formatValue = formatNumber,
+  ariaLabel,
+}: {
+  labels: string[];
+  series: SeriesLine[];
+  zeroBase?: boolean;
+  formatValue?: (n: number) => string;
+  ariaLabel: string;
+}) {
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const W = 640;
+  const H = 210;
+  const l = 48;
+  const r = 12;
+  const t = 12;
+  const b = 22;
+  const pw = W - l - r;
+  const ph = H - t - b;
+  const n = labels.length || 1;
+  const all = series.flatMap((s) => s.values.filter((v) => Number.isFinite(v)));
+  const mn = zeroBase ? 0 : Math.min(...all, 0) * 0.95;
+  const mx = Math.max(...all, 1) * 1.05;
+  const span = mx - mn || 1;
+  const X = (i: number) => l + (pw * (i + 0.5)) / n;
+  const Y = (v: number) => t + ph - ((v - mn) / span) * ph;
+
+  return (
+    <div>
+      <Legend items={series} />
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={ariaLabel}>
+        {[0, 1, 2, 3, 4].map((i) => {
+          const y = t + ph * (1 - i / 4);
+          return (
+            <g key={i}>
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
+                {formatValue(mn + (span * i) / 4)}
+              </text>
+            </g>
+          );
+        })}
+
+        {labels.map((label, i) => (
+          <text key={label} x={X(i)} y={H - 6} className="ax" textAnchor="middle">
+            {label}
+          </text>
+        ))}
+
+        {series.map((s) => (
+          <g key={s.name}>
+            <polyline
+              fill="none"
+              stroke={s.color}
+              strokeWidth={2}
+              strokeDasharray={s.dashed ? '5 4' : undefined}
+              points={s.values.map((v, i) => `${X(i)},${Y(v)}`).join(' ')}
+            />
+            {s.values.map((v, i) => (
+              <circle key={i} cx={X(i)} cy={Y(v)} r={2.6} fill={s.color} />
+            ))}
+          </g>
+        ))}
+
+        {labels.map((label, i) => {
+          const text = [label, ...series.map((s) => `${s.name}: ${formatValue(s.values[i])}`)].join('\n');
+          return (
+            <rect
+              key={`hit-${label}`}
+              className="hit"
+              x={l + (pw * i) / n}
+              y={t}
+              width={pw / n}
+              height={ph}
+              onMouseMove={(e) => setTip({ text, x: e.clientX, y: e.clientY })}
+              onMouseLeave={() => setTip(null)}
+            />
+          );
+        })}
+      </svg>
+      <FloatingTip tip={tip} />
+    </div>
+  );
+}
+
+export function StackedPercentChart({
+  labels,
+  series,
+  ariaLabel,
+}: {
+  labels: string[];
+  series: SeriesBar[];
+  ariaLabel: string;
+}) {
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const W = 640;
+  const H = 210;
+  const l = 48;
+  const r = 12;
+  const t = 12;
+  const b = 22;
+  const pw = W - l - r;
+  const ph = H - t - b;
+  const gw = pw / (labels.length || 1);
+  const bw = Math.min(40, gw * 0.6);
+
+  return (
+    <div>
+      <Legend items={series} />
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={ariaLabel}>
+        {[0, 1, 2, 3, 4].map((i) => {
+          const y = t + ph * (1 - i / 4);
+          return (
+            <g key={i}>
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
+                {(i * 25).toFixed(0)}%
+              </text>
+            </g>
+          );
+        })}
+
+        {labels.map((label, i) => {
+          let runningY = t + ph;
+          return (
+            <g key={label}>
+              {series.map((s) => {
+                const pct = Math.max(0, s.values[i] ?? 0);
+                const h = (pct / 100) * ph;
+                runningY -= h;
+                return (
+                  <rect
+                    key={s.name}
+                    x={l + gw * i + (gw - bw) / 2}
+                    y={runningY}
+                    width={bw}
+                    height={h}
+                    fill={s.color}
+                  />
+                );
+              })}
+              <text x={l + gw * i + gw / 2} y={H - 6} className="ax" textAnchor="middle">
+                {label}
+              </text>
+            </g>
+          );
+        })}
+
+        {labels.map((label, i) => {
+          const text = [
+            `${label} (% of revenue)`,
+            ...series.map((s) => `${s.name}: ${s.values[i].toFixed(1)}%`),
+          ].join('\n');
+          return (
+            <rect
+              key={`hit-${label}`}
+              className="hit"
+              x={l + gw * i}
+              y={t}
+              width={gw}
+              height={ph}
+              onMouseMove={(e) => setTip({ text, x: e.clientX, y: e.clientY })}
+              onMouseLeave={() => setTip(null)}
+            />
+          );
+        })}
+      </svg>
+      <FloatingTip tip={tip} />
+    </div>
+  );
+}
+
+export function FootballFieldChart({
+  ranges,
+  currentPrice,
+  currency = 'INR',
+}: {
+  ranges: Array<{ label: string; values: [number, number, number]; color: string }>;
+  currentPrice: number;
+  currency?: string;
+}) {
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const sym = getCurrencySymbol(currency);
+  const all = ranges.flatMap((r) => r.values).concat(currentPrice).filter((v) => Number.isFinite(v));
+  const lo = Math.min(...all, 0) * 0.85;
+  const hi = Math.max(...all, 10) * 1.1;
+  const span = hi - lo || 1;
+  const X = (v: number) => 150 + ((v - lo) / span) * 468;
+
+  return (
+    <div>
+      <svg viewBox="0 0 640 190" className="w-full h-auto block" role="img" aria-label="Valuation football field chart">
+        <line
+          x1={X(currentPrice)}
+          x2={X(currentPrice)}
+          y1={6}
+          y2={176}
+          stroke="#ffffff"
+          strokeDasharray="4 3"
+        />
+        <text x={X(currentPrice)} y={186} className="ax num" textAnchor="middle" fill="#ffffff">
+          {sym}
+          {formatNumber(currentPrice, currency)}
+        </text>
+        {ranges.map((row, idx) => {
+          const y = 20 + idx * 52;
+          const [low, mid, high] = row.values;
+          const valid = Number.isFinite(low) && Number.isFinite(mid) && Number.isFinite(high);
+          if (!valid) return null;
+          const xLow = X(Math.min(low, high));
+          const xHigh = X(Math.max(low, high));
+          return (
+            <g key={row.label}>
+              <text x={0} y={y + 14} className="ax" style={{ fontSize: 11 }}>
+                {row.label}
+              </text>
+              <rect
+                x={xLow}
+                y={y}
+                width={Math.max(2, xHigh - xLow)}
+                height={22}
+                rx={3}
+                fill={row.color}
+                opacity={0.75}
+              />
+              <line x1={X(mid)} x2={X(mid)} y1={y - 3} y2={y + 25} stroke="#ffffff" strokeWidth={2} />
+              <text x={xLow} y={y + 38} className="ax num">
+                {formatNumber(low, currency)}
+              </text>
+              <text x={xHigh} y={y + 38} className="ax num" textAnchor="end">
+                {formatNumber(high, currency)}
+              </text>
+              <rect
+                className="hit"
+                x={0}
+                y={y - 6}
+                width={640}
+                height={46}
+                onMouseMove={(e) =>
+                  setTip({
+                    text: `${row.label}\nLow ${sym}${formatNumber(low, currency)} · Mid ${sym}${formatNumber(mid, currency)} · High ${sym}${formatNumber(high, currency)}`,
+                    x: e.clientX,
+                    y: e.clientY,
+                  })
+                }
+                onMouseLeave={() => setTip(null)}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      <FloatingTip tip={tip} />
+    </div>
+  );
+}
