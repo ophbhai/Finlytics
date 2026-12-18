@@ -8,6 +8,7 @@ import {
   computeCapmWacc,
   computeDcf,
   computeEquityBetaFromCloses,
+  computeForecastChartData,
   computeMarketMultiples,
   convertPerSharePrice,
   convertReportedAmount,
@@ -179,4 +180,42 @@ test('Excel model export builds live Excel formulas across 8+ historical years w
   const formulaCells = Object.entries(fin)
     .filter(([coord, c]) => coord.startsWith('I') && c && typeof c === 'object' && 'f' in c && c.f);
   assert.ok(formulaCells.length >= 10, '8th historical column (I) must contain live formulas');
+});
+
+test('All 8 forecast assumptions independently change plotted chart series and handle edge cases', () => {
+  const base = computeForecastChartData(sil.inputs, DEFAULT_ASSUMPTIONS);
+
+  const gMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, g: 18, sc: 'custom' });
+  assert.notEqual(gMoved.forecast[4].rev, base.forecast[4].rev);
+
+  const mMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, m: 30, sc: 'custom' });
+  assert.notEqual(mMoved.forecast[4].ebitda, base.forecast[4].ebitda);
+
+  const daMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, da: 10, sc: 'custom' });
+  assert.notEqual(daMoved.forecast[4].ebit, base.forecast[4].ebit);
+  assert.notEqual(daMoved.forecast[4].fcff, base.forecast[4].fcff);
+
+  const cxMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, cx: 18, sc: 'custom' });
+  assert.notEqual(cxMoved.forecast[4].fcff, base.forecast[4].fcff);
+  assert.notEqual(cxMoved.reinvestmentAndTaxSeries[4], base.reinvestmentAndTaxSeries[4]);
+
+  const nwcMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, nwc: 25, sc: 'custom' });
+  assert.notEqual(nwcMoved.forecast[4].fcff, base.forecast[4].fcff);
+  assert.notEqual(nwcMoved.reinvestmentAndTaxSeries[4], base.reinvestmentAndTaxSeries[4]);
+
+  const txMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, tx: 35, sc: 'custom' });
+  assert.notEqual(txMoved.forecast[4].fcff, base.forecast[4].fcff);
+  assert.notEqual(txMoved.reinvestmentAndTaxSeries[4], base.reinvestmentAndTaxSeries[4]);
+
+  const wMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, w: 15, sc: 'custom' });
+  assert.notEqual(wMoved.pvFcffSeries[4], base.pvFcffSeries[4]);
+  assert.notEqual(wMoved.dcf.ev, base.dcf.ev);
+
+  const tgMoved = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, tg: 6.5, sc: 'custom' });
+  assert.notEqual(tgMoved.dcf.pvtv, base.dcf.pvtv);
+  assert.notEqual(tgMoved.dcf.ev, base.dcf.ev);
+
+  const invalidTv = computeForecastChartData(sil.inputs, { ...DEFAULT_ASSUMPTIONS, w: 6, tg: 7, sc: 'custom' });
+  assert.equal(invalidTv.terminalValid, false);
+  assert.ok(Number.isFinite(invalidTv.dcf.pv));
 });

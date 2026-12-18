@@ -235,7 +235,8 @@ export function MultiLineChart({
   const ph = H - t - b;
   const n = labels.length || 1;
   const all = series.flatMap((s) => s.values.filter((v) => Number.isFinite(v)));
-  const mn = zeroBase ? 0 : Math.min(...all, 0) * 0.95;
+  const rawMn = zeroBase ? 0 : Math.min(...all, 0);
+  const mn = rawMn < 0 ? rawMn * 1.08 : rawMn * 0.95;
   const mx = Math.max(...all, 1) * 1.05;
   const span = mx - mn || 1;
   const X = (i: number) => l + (pw * (i + 0.5)) / n;
@@ -257,26 +258,39 @@ export function MultiLineChart({
           );
         })}
 
+        {mn < 0 && mx > 0 && (
+          <line x1={l} x2={W - r} y1={Y(0)} y2={Y(0)} stroke="#2d2d37" strokeDasharray="3 3" />
+        )}
+
         {labels.map((label, i) => (
           <text key={label} x={X(i)} y={H - 6} className="ax" textAnchor="middle">
             {label}
           </text>
         ))}
 
-        {series.map((s) => (
-          <g key={s.name}>
-            <polyline
-              fill="none"
-              stroke={s.color}
-              strokeWidth={2}
-              strokeDasharray={s.dashed ? '5 4' : undefined}
-              points={s.values.map((v, i) => `${X(i)},${Y(v)}`).join(' ')}
-            />
-            {s.values.map((v, i) => (
-              <circle key={i} cx={X(i)} cy={Y(v)} r={2.6} fill={s.color} />
-            ))}
-          </g>
-        ))}
+        {series.map((s) => {
+          const pts = s.values
+            .map((v, i) => (Number.isFinite(v) ? `${X(i)},${Y(v)}` : null))
+            .filter((p): p is string => Boolean(p));
+          return (
+            <g key={s.name}>
+              {pts.length > 0 && (
+                <polyline
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth={2}
+                  strokeDasharray={s.dashed ? '5 4' : undefined}
+                  points={pts.join(' ')}
+                />
+              )}
+              {s.values.map((v, i) =>
+                Number.isFinite(v) ? (
+                  <circle key={i} cx={X(i)} cy={Y(v)} r={2.6} fill={s.color} />
+                ) : null,
+              )}
+            </g>
+          );
+        })}
 
         {labels.map((label, i) => {
           const text = [label, ...series.map((s) => `${s.name}: ${formatValue(s.values[i])}`)].join('\n');
@@ -291,6 +305,113 @@ export function MultiLineChart({
               onMouseMove={(e) => setTip({ text, x: e.clientX, y: e.clientY })}
               onMouseLeave={() => setTip(null)}
             />
+          );
+        })}
+      </svg>
+      <FloatingTip tip={tip} />
+    </div>
+  );
+}
+
+export function SignedBarChart({
+  bars,
+  currency = 'INR',
+  ariaLabel,
+}: {
+  bars: Array<{ label: string; value: number; color: string; subLabel?: string }>;
+  currency?: string;
+  ariaLabel: string;
+}) {
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const W = 640;
+  const H = 200;
+  const l = 56;
+  const r = 14;
+  const t = 22;
+  const b = 26;
+  const pw = W - l - r;
+  const ph = H - t - b;
+  const finite = bars.map((item) => item.value).filter((v) => Number.isFinite(v));
+  const rawMin = Math.min(0, ...finite);
+  const rawMax = finite.length ? Math.max(0, ...finite) : 1;
+  const mn = rawMin < 0 ? rawMin * 1.15 : 0;
+  const mx = rawMax > 0 ? rawMax * 1.15 : rawMin === 0 ? 1 : 0;
+  const span = mx - mn || 1;
+  const Y = (v: number) => t + ph - ((v - mn) / span) * ph;
+  const zeroY = Y(0);
+  const n = bars.length || 1;
+  const gw = pw / n;
+  const bw = Math.min(64, gw * 0.52);
+
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label={ariaLabel}>
+        {[0, 1, 2, 3, 4].map((i) => {
+          const val = mn + (span * i) / 4;
+          const y = t + ph * (1 - i / 4);
+          return (
+            <g key={i}>
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
+                {formatNumber(val, currency)}
+              </text>
+            </g>
+          );
+        })}
+
+        <line x1={l} x2={W - r} y1={zeroY} y2={zeroY} stroke="#2e2e38" />
+
+        {bars.map((bar, i) => {
+          const valid = Number.isFinite(bar.value);
+          const v = valid ? bar.value : 0;
+          const yVal = Y(v);
+          const barTop = Math.min(zeroY, yVal);
+          const barH = valid ? Math.max(2, Math.abs(zeroY - yVal)) : 0;
+          const x = l + gw * i + (gw - bw) / 2;
+          const cx = l + gw * i + gw / 2;
+          const valText = valid ? formatNumber(v, currency) : 'N/A';
+
+          return (
+            <g key={bar.label}>
+              {valid && (
+                <rect
+                  x={x}
+                  y={barTop}
+                  width={bw}
+                  height={barH}
+                  rx={3}
+                  fill={bar.color}
+                  opacity={v < 0 ? 0.65 : 0.9}
+                />
+              )}
+              <text
+                x={cx}
+                y={v >= 0 ? Math.max(12, barTop - 5) : Math.min(H - b - 4, barTop + barH + 11)}
+                className="ax num"
+                textAnchor="middle"
+                fill="#ecece9"
+              >
+                {valText}
+              </text>
+              <text x={cx} y={H - 8} className="ax" textAnchor="middle">
+                {bar.label}
+              </text>
+              <rect
+                className="hit"
+                x={l + gw * i}
+                y={t - 10}
+                width={gw}
+                height={ph + 14}
+                onMouseMove={(e) =>
+                  setTip({
+                    text: `${bar.label}: ${valText}${bar.subLabel ? `\n${bar.subLabel}` : ''}`,
+                    x: e.clientX,
+                    y: e.clientY,
+                  })
+                }
+                onMouseLeave={() => setTip(null)}
+              />
+            </g>
           );
         })}
       </svg>

@@ -300,6 +300,52 @@ export function computeDcf(
   return { f, pv, tv, pvtv, ev, nd, eq, px };
 }
 
+export interface ForecastChartData {
+  forecast: ForecastYear[];
+  dcf: DcfResult;
+  pvFcffSeries: number[];
+  reinvestmentAndTaxSeries: number[];
+  scenarioRuns: Array<{
+    sc: ScenarioKey;
+    forecast: ForecastYear[];
+    dcf: DcfResult;
+  }>;
+  terminalValid: boolean;
+}
+
+export function computeForecastChartData(
+  inputs: FinancialInputs,
+  assumptions: Assumptions,
+  lastIndex = HISTORICAL_YEARS.length - 1,
+  historicalYears: readonly string[] = HISTORICAL_YEARS,
+): ForecastChartData {
+  const forecast = buildForecast(inputs, assumptions, lastIndex, historicalYears);
+  const dcf = computeDcf(inputs, assumptions, { lastIndex, historicalYears });
+  const pvFcffSeries = forecast.map(
+    (yr, idx) => yr.fcff / Math.pow(1 + assumptions.w / 100, idx + 1),
+  );
+  const reinvestmentAndTaxSeries = forecast.map((yr) => yr.capex + yr.dn + yr.tax);
+  const scenarioKeys: ScenarioKey[] = ['bear', 'base', 'bull'];
+  const scenarioRuns = scenarioKeys.map((sc) => {
+    const scAssumptions: Assumptions = { ...assumptions, ...SCENARIO_PRESETS[sc], sc };
+    return {
+      sc,
+      forecast: buildForecast(inputs, scAssumptions, lastIndex, historicalYears),
+      dcf: computeDcf(inputs, scAssumptions, { lastIndex, historicalYears }),
+    };
+  });
+  const terminalValid = Number.isFinite(dcf.tv) && Number.isFinite(dcf.pvtv);
+
+  return {
+    forecast,
+    dcf,
+    pvFcffSeries,
+    reinvestmentAndTaxSeries,
+    scenarioRuns,
+    terminalValid,
+  };
+}
+
 export function computeMarketMultiples(
   inputs: FinancialInputs,
   assumptions: Assumptions,
