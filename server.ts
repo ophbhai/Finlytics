@@ -10,17 +10,21 @@ import { buildLocalCopilotAnswer } from './src/finance/engine.ts';
 import type { Assumptions, FinancialInputs, SourcePageMap } from './src/finance/types.ts';
 import {
   addCommentInDb,
-  getDecryptedConnectorForUser,
   getWorkspacePayload,
-  listAiConnectorsInDb,
   recordExportInDb,
   resetCompanyEditsInDb,
   saveUploadedCompanyInDb,
   updateAssumptionsInDb,
   updateFinancialCellInDb,
-  upsertAiConnectorInDb,
 } from './src/db/repository.ts';
-import { askGeminiAnalyst } from './src/server/gemini.ts';
+import {
+  askGeminiAnalyst,
+  askGeminiCfo,
+  generateGeminiInvestmentBrief,
+  getGeminiModel,
+} from './src/server/gemini.ts';
+import { normalizeInvestmentBrief } from './src/components/investmentBriefHelpers.ts';
+import { normalizeProposedChanges } from './src/components/cfoCommandHelpers.ts';
 import { runIngestionPipeline } from './src/server/ingestion.ts';
 import { MANDATORY_OUTLOOK_DISCLAIMER } from './src/finance/analytics.ts';
 import {
@@ -42,30 +46,8 @@ const upload = multer({
 
 app.use(express.json({ limit: '4mb' }));
 
-function isSafeExternalHttpsUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '169.254.169.254' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'finsight-ai' });
+  res.json({ ok: true, service: 'finlytics' });
 });
 
 app.get('/api/demo/companies', (_req, res) => {
@@ -388,43 +370,9 @@ app.get('/api/market/snapshot', async (req, res) => {
   }
 });
 
-app.get('/api/ai/connectors', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const connectors = await listAiConnectorsInDb(req.user!.uid, req.user!.email ?? '');
-    res.json({ connectors });
-  } catch (error) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load connectors' });
-  }
-});
-
-app.post('/api/ai/connectors', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { provider, apiKey, customEndpoint, customModel } = req.body ?? {};
-    if (typeof provider !== 'string' || typeof apiKey !== 'string' || !apiKey.trim()) {
-      res.status(400).json({ error: 'Provider and API key are required' });
-      return;
-    }
-    if (customEndpoint && !isSafeExternalHttpsUrl(String(customEndpoint))) {
-      res.status(400).json({ error: 'Custom endpoint must be a public HTTPS URL' });
-      return;
-    }
-    const saved = await upsertAiConnectorInDb(
-      req.user!.uid,
-      req.user!.email ?? '',
-      provider,
-      apiKey.trim(),
-      customEndpoint ? String(customEndpoint).trim() : undefined,
-      customModel ? String(customModel).trim() : undefined,
-    );
-    res.json({ ok: true, ...saved });
-  } catch (error) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to save connector' });
-  }
-});
-
 app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
   try {
-    const { question, provider = 'gemini', companyName, inputs, sourcePages, assumptions, context } = req.body ?? {};
+    const { question, companyName, inputs, sourcePages, assumptions, context, targetTickerHint } = req.body ?? {};
     if (typeof question !== 'string' || !question.trim()) {
       res.status(400).json({ error: 'Question is required' });
       return;
@@ -436,102 +384,31 @@ app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
     const safePages = (sourcePages ?? DEMO_COMPANIES[0].sourcePages) as SourcePageMap;
     const safeAssumptions = (assumptions ?? DEMO_COMPANIES[0].assumptions) as Assumptions;
 
-    // 1. Built-in Gemini (server-side @google/genai)
-    if (provider === 'gemini') {
-      try {
-        const answer = await askGeminiAnalyst(q, {
-          companyName: safeName,
-          ...(typeof context === 'object' && context ? context : { inputs: safeInputs, sourcePages: safePages, assumptions: safeAssumptions }),
-        });
-        res.json({ answer, source: 'gemini-4-hydrogen' });
-        return;
-      } catch (err) {
-        const code = err instanceof Error ? err.message : 'ERROR';
-        const fallback = buildLocalCopilotAnswer(q, safeName, safeInputs, safePages, safeAssumptions);
-        res.json({
-          answer: `${fallback}\n\n[Note: Server Gemini unavailable (${code}); deterministic local analyst answered.]`,
-          source: 'local-fallback',
-        });
-        return;
+    try {
+      const payload: Record<string, unknown> = {
+        companyName: safeName,
+        ...(typeof context === 'object' && context ? context : { inputs: safeInputs, sourcePages: safePages, assumptions: safeAssumptions }),
+      };
+      if (typeof targetTickerHint === 'string' && targetTickerHint.trim()) {
+        payload['requestedPublicTicker'] = targetTickerHint.trim().toUpperCase();
+        payload['datasetNote'] =
+          `The user asked specifically about ${targetTickerHint.trim().toUpperCase()}. If this ticker does not match companyName above, answer using clearly labeled GENERAL MARKET CONTEXT instead of the unrelated active company statements.`;
       }
+      const answer = await askGeminiAnalyst(q, payload);
+      res.json({ answer, source: getGeminiModel() });
+      return;
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'ERROR';
+      const fallback = buildLocalCopilotAnswer(q, safeName, safeInputs, safePages, safeAssumptions);
+      res.json({
+        answer: `${fallback}\n\n[Note: Server Gemini unavailable (${code}); deterministic local analyst answered.]`,
+        source: 'local-fallback',
+      });
+      return;
     }
-
-    // 2. External user-connected AI provider (OpenAI / Claude / Copilot / Custom OpenAI-compatible)
-    if (req.user) {
-      const creds = await getDecryptedConnectorForUser(req.user.uid, String(provider));
-      if (creds) {
-        try {
-          const sysPrompt =
-            `You are FinSight AI analyzing ${safeName}. Answer strictly from the provided JSON figures. ` +
-            'Separate every claim into FACT (with page citation) or INTERPRETATION. Say if data cannot answer.';
-          const userContent = `DATA:\n${JSON.stringify(context ?? { inputs: safeInputs, sourcePages: safePages })}\n\nQUESTION:\n${q}`;
-
-          if (provider === 'claude') {
-            const resp = await fetch('https://api.anthropic.com/v1/messages', {
-              method: 'POST',
-              headers: {
-                'x-api-key': creds.apiKey,
-                'anthropic-version': '2023-06-01',
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({
-                model: creds.customModel || 'claude-3-5-sonnet-latest',
-                max_tokens: 700,
-                system: sysPrompt,
-                messages: [{ role: 'user', content: userContent }],
-              }),
-            });
-            if (resp.ok) {
-              const json = (await resp.json()) as { content?: Array<{ text?: string }> };
-              const text = json.content?.[0]?.text;
-              if (text) {
-                res.json({ answer: text, source: 'claude-relay' });
-                return;
-              }
-            }
-          } else if (provider === 'gpt' || (provider === 'cus' && creds.customEndpoint && isSafeExternalHttpsUrl(creds.customEndpoint))) {
-            const targetUrl =
-              provider === 'gpt'
-                ? 'https://api.openai.com/v1/chat/completions'
-                : creds.customEndpoint!;
-            const resp = await fetch(targetUrl, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${creds.apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model: creds.customModel || 'gpt-4o-mini',
-                messages: [
-                  { role: 'system', content: sysPrompt },
-                  { role: 'user', content: userContent },
-                ],
-              }),
-            });
-            if (resp.ok) {
-              const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-              const text = json.choices?.[0]?.message?.content;
-              if (text) {
-                res.json({ answer: text, source: `${provider}-relay` });
-                return;
-              }
-            }
-          }
-        } catch (relayErr) {
-          console.error('External AI relay error:', relayErr);
-        }
-      }
-    }
-
-    // 3. Deterministic local fallback
-    const fallback = buildLocalCopilotAnswer(q, safeName, safeInputs, safePages, safeAssumptions);
-    res.json({
-      answer: `${fallback}\n\n[Local deterministic analyst active — sign in and save a provider key in Copilot settings or switch to Gemini (built in) for open-ended reasoning.]`,
-      source: 'local-fallback',
-    });
   } catch (error) {
-    console.error('Copilot endpoint error:', error);
-    res.status(500).json({ error: 'Copilot request failed' });
+    console.error('Gemini endpoint error:', error);
+    res.status(500).json({ error: 'Gemini request failed' });
   }
 });
 
@@ -552,7 +429,7 @@ app.post('/api/copilot/outlook', optionalAuth, async (req: AuthRequest, res) => 
       });
       res.json({
         narrative: `${text}\n\n${MANDATORY_OUTLOOK_DISCLAIMER}`,
-        source: 'gemini-4-hydrogen',
+        source: getGeminiModel(),
       });
     } catch {
       res.json({
@@ -562,6 +439,65 @@ app.post('/api/copilot/outlook', optionalAuth, async (req: AuthRequest, res) => 
     }
   } catch {
     res.status(500).json({ error: 'Outlook synthesis failed' });
+  }
+});
+
+app.post('/api/copilot/brief', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    const { companyName, ticker, context } = req.body ?? {};
+    const safeName = typeof companyName === 'string' && companyName.trim() ? companyName.trim() : 'Company';
+    const safeTicker = typeof ticker === 'string' && ticker.trim() ? ticker.trim().toUpperCase() : 'TICKER';
+
+    const raw = await generateGeminiInvestmentBrief(
+      safeName,
+      safeTicker,
+      typeof context === 'object' && context ? (context as Record<string, unknown>) : {},
+    );
+    const brief = normalizeInvestmentBrief(raw as unknown as Record<string, unknown>, {
+      ticker: safeTicker,
+      companyName: safeName,
+      source: getGeminiModel(),
+    });
+    res.json({ brief, source: getGeminiModel() });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Investment brief generation failed';
+    const status = msg === 'GEMINI_API_KEY_NOT_CONFIGURED' ? 503 : 502;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/copilot/cfo', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    const { command, company } = req.body ?? {};
+    if (typeof command !== 'string' || !command.trim()) {
+      res.status(400).json({ error: 'Command is required' });
+      return;
+    }
+    if (!company || typeof company !== 'object' || !company.inputs || !Array.isArray(company.years)) {
+      res.status(400).json({ error: 'Active private company context is required' });
+      return;
+    }
+
+    const safeCompany = company as (typeof DEMO_COMPANIES)[number];
+    const unitLabel = `${safeCompany.currency ?? 'INR'} ${safeCompany.unitLabel ?? 'crore'}`;
+    const raw = await askGeminiCfo(
+      command.trim(),
+      safeCompany.name || 'Private Company',
+      safeCompany.years,
+      safeCompany.inputs as unknown as Record<string, number[]>,
+      unitLabel,
+    );
+
+    const proposedChanges = normalizeProposedChanges(raw.proposedChanges, safeCompany);
+    res.json({
+      answer: raw.answer || 'Review complete.',
+      proposedChanges,
+      source: getGeminiModel(),
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'CFO command failed';
+    const status = msg === 'GEMINI_API_KEY_NOT_CONFIGURED' ? 503 : 502;
+    res.status(status).json({ error: msg });
   }
 });
 
@@ -584,7 +520,7 @@ async function startServer() {
 
   const port = Number(process.env['PORT'] || 3000);
   app.listen(port, '0.0.0.0', () => {
-    console.log(`FinSight AI server listening on http://0.0.0.0:${port}`);
+    console.log(`Finlytics server listening on http://0.0.0.0:${port}`);
   });
 }
 

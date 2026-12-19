@@ -1,5 +1,5 @@
 {
-  "name": "FinSight AI",
+  "name": "Finlytics",
   "description": "Financial research and modelling terminal for investment bankers, equity analysts, and corporate finance teams.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
