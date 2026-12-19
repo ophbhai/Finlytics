@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react';
+import { memo, useEffect, useId, useState } from 'react';
+import { fetchWithResilience } from '../lib/apiClient.ts';
 import {
   buildFallbackSnapshot,
   type MarketSnapshotData,
@@ -20,7 +21,7 @@ interface MarketSnapshotStripProps {
   onOpenOutlook: () => void;
 }
 
-export function MarketSnapshotStrip({
+export const MarketSnapshotStrip = memo(function MarketSnapshotStrip({
   company,
   isWatchlisted,
   onToggleWatchlist,
@@ -34,13 +35,13 @@ export function MarketSnapshotStrip({
   const [loadingFeed, setLoadingFeed] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const fallback = buildFallbackSnapshot(company, range);
     setSnapshot(fallback);
 
     if (company.isIllustrativeDemo) {
       setLoadingFeed(false);
-      return;
+      return () => controller.abort();
     }
 
     setLoadingFeed(true);
@@ -51,27 +52,31 @@ export function MarketSnapshotStrip({
       fallbackPrice: String(company.assumptions.px || 100),
     });
 
-    fetch(`/api/market/snapshot?${params.toString()}`)
+    fetchWithResilience(
+      `/api/market/snapshot?${params.toString()}`,
+      {},
+      { timeoutMs: 12000, retries: 1, signal: controller.signal },
+    )
       .then(async (resp) => {
         if (!resp.ok) throw new Error('Snapshot unavailable');
         return (await resp.json()) as MarketSnapshotData;
       })
       .then((live) => {
-        if (!cancelled && live && Array.isArray(live.sparkline) && live.sparkline.length >= 2) {
+        if (!controller.signal.aborted && live && Array.isArray(live.sparkline) && live.sparkline.length >= 2) {
           setSnapshot(live);
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setSnapshot(fallback);
         }
       })
       .finally(() => {
-        if (!cancelled) setLoadingFeed(false);
+        if (!controller.signal.aborted) setLoadingFeed(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [company.id, company.ticker, company.market, company.isIllustrativeDemo, company.assumptions.px, range]);
 
@@ -87,19 +92,21 @@ export function MarketSnapshotStrip({
   const isUp = snapshot.changePct >= 0;
   const strokeColor = isUp ? '#34d399' : '#f87171';
 
-  const pts = snapshot.sparkline;
-  const minVal = Math.min(...pts);
-  const maxVal = Math.max(...pts);
+  const pts = snapshot.sparkline.filter((v) => Number.isFinite(v));
+  const minVal = pts.length ? Math.min(...pts) : 0;
+  const maxVal = pts.length ? Math.max(...pts) : 1;
   const span = Math.max(1e-6, maxVal - minVal);
   const w = 132;
   const h = 34;
-  const svgPoints = pts
-    .map((v, i) => {
-      const x = (i / Math.max(1, pts.length - 1)) * w;
-      const y = h - 4 - ((v - minVal) / span) * (h - 8);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const svgPoints = pts.length >= 2
+    ? pts
+        .map((v, i) => {
+          const x = (i / Math.max(1, pts.length - 1)) * w;
+          const y = h - 4 - ((v - minVal) / span) * (h - 8);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ')
+    : `0,${h / 2} ${w},${h / 2}`;
   const areaPoints = `0,${h} ${svgPoints} ${w},${h}`;
 
   return (
@@ -143,16 +150,17 @@ export function MarketSnapshotStrip({
 
           <div className="flex items-baseline gap-2 mt-1 flex-wrap">
             <span className="text-[19px] font-semibold num leading-none" style={{ color: 'var(--tx-strong)' }}>
-              {sym}
-              {snapshot.price.toLocaleString(company.currency === 'INR' ? 'en-IN' : 'en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+              {Number.isFinite(snapshot.price)
+                ? `${sym}${snapshot.price.toLocaleString(company.currency === 'INR' ? 'en-IN' : 'en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`
+                : '—'}
             </span>
             <span className={`num ${isUp ? 'delta-pill-pos' : 'delta-pill-neg'}`}>
-              {isUp ? '+' : ''}
-              {snapshot.changeAbs.toFixed(2)} ({isUp ? '+' : ''}
-              {snapshot.changePct.toFixed(2)}% · {range})
+              {Number.isFinite(snapshot.changeAbs) && Number.isFinite(snapshot.changePct)
+                ? `${isUp ? '+' : ''}${snapshot.changeAbs.toFixed(2)} (${isUp ? '+' : ''}${snapshot.changePct.toFixed(2)}% · ${range})`
+                : `— · ${range}`}
             </span>
           </div>
         </div>
@@ -248,4 +256,4 @@ export function MarketSnapshotStrip({
       </div>
     </section>
   );
-}
+});

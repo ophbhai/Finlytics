@@ -1,6 +1,7 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { EXTRACTION_STAGES } from '../server/ingestion.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import type { CompanyProfile } from '../finance/types.ts';
 
 interface UploadViewProps {
@@ -9,6 +10,8 @@ interface UploadViewProps {
 
 export function UploadView({ onComplete }: UploadViewProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -17,6 +20,15 @@ export function UploadView({ onComplete }: UploadViewProps) {
   const [liveLog, setLiveLog] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+      }
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function processFiles(files: File[]) {
     if (running) return;
@@ -28,8 +40,15 @@ export function UploadView({ onComplete }: UploadViewProps) {
     setLiveLog('Starting extraction pipeline…');
     setElapsedSec(0);
 
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     const startTime = Date.now();
-    const timer = window.setInterval(() => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+    }
+    timerRef.current = window.setInterval(() => {
       setElapsedSec(Math.floor((Date.now() - startTime) / 1000));
     }, 500);
 
@@ -38,11 +57,15 @@ export function UploadView({ onComplete }: UploadViewProps) {
       files.forEach((f) => formData.append('files', f));
       const authHeaders = await optionalAuthHeaders();
 
-      const resp = await fetch('/api/upload/extract', {
-        method: 'POST',
-        headers: authHeaders,
-        body: formData,
-      });
+      const resp = await fetchWithResilience(
+        '/api/upload/extract',
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: formData,
+        },
+        { timeoutMs: 45000, retries: 0, signal: controller.signal },
+      );
 
       if (!resp.ok || !resp.body) {
         throw new Error(`Upload failed (${resp.status})`);
@@ -65,17 +88,22 @@ export function UploadView({ onComplete }: UploadViewProps) {
           const dataMatch = chunk.match(/^data:\s*(.+)$/m);
           if (!eventMatch || !dataMatch) continue;
           const eventType = eventMatch[1].trim();
-          const data = JSON.parse(dataMatch[1]);
+          let data: Record<string, any>;
+          try {
+            data = JSON.parse(dataMatch[1]);
+          } catch {
+            continue;
+          }
 
           if (eventType === 'progress') {
-            setStageIdx(data.stageIndex);
-            setProgress(data.progress);
-            setLiveLog(data.log);
+            setStageIdx(Number(data.stageIndex) || 0);
+            setProgress(Number(data.progress) || 0);
+            setLiveLog(String(data.log ?? ''));
             await new Promise((r) => setTimeout(r, 180));
           } else if (eventType === 'complete') {
-            completedPayload = data;
+            completedPayload = data as { company: CompanyProfile; notice: string };
           } else if (eventType === 'error') {
-            throw new Error(data.error || 'Extraction failed');
+            throw new Error(String(data.error || 'Extraction failed'));
           }
         }
       }
@@ -89,9 +117,18 @@ export function UploadView({ onComplete }: UploadViewProps) {
         onComplete(completedPayload.company, completedPayload.notice);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Extraction failed');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setErrorMsg(formatApiErrorMessage(err, 'Extraction failed'));
     } finally {
-      window.clearInterval(timer);
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setRunning(false);
     }
   }

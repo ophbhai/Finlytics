@@ -1,4 +1,5 @@
-import { Sparkles } from 'lucide-react';
+import { useMemo } from 'react';
+import { FileText, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   STATEMENT_SCHEMA,
   ROW_MAP,
@@ -18,8 +19,11 @@ import { HISTORICAL_YEARS, type CompanyProfile, type SeriesKey } from '../financ
 import { CHART_PALETTE, ComboChart, MultiLineChart, Sparkline, StackedPercentChart } from './Charts.tsx';
 import { GeminiInvestmentBriefCard } from './GeminiInvestmentBriefCard.tsx';
 import { ForensicScorecard } from './ForensicScorecard.tsx';
+import { CashFlowWaterfallCard } from './CashFlowWaterfallCard.tsx';
+import { companyToYearlyFinancials, computeForensicReport } from '../utils/forensicEngine.ts';
 import type { AppMode } from '../navigation.ts';
 import type { InvestmentBrief } from './investmentBriefHelpers.ts';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 function isSafeSourceUrl(url: string): boolean {
   try {
@@ -43,6 +47,7 @@ interface DashboardViewProps {
   onContinueAnalysis?: (brief: InvestmentBrief) => void;
   onAskCopilot?: (prompt: string) => void;
   onOpenForensics?: () => void;
+  onOpenResearchMemo?: () => void;
 }
 
 export function DashboardView({
@@ -58,6 +63,7 @@ export function DashboardView({
   onContinueAnalysis,
   onAskCopilot,
   onOpenForensics,
+  onOpenResearchMemo,
 }: DashboardViewProps) {
   const inputs = company.inputs;
   const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
@@ -87,6 +93,13 @@ export function DashboardView({
   const unitShort = getShortUnitLabel(company.unitLabel);
   const combinedYears = [...histYears, ...fcYears];
 
+  const forensicSummary = useMemo(() => {
+    const isPublic = mode === 'analysis';
+    const curr = companyToYearlyFinancials(company, n, isPublic);
+    const prev = n >= 1 ? companyToYearlyFinancials(company, n - 1, isPublic) : undefined;
+    return computeForensicReport(curr, prev, isPublic);
+  }, [company, mode, n]);
+
   const kpis = [
     {
       label: `Revenue ${latestYr}`,
@@ -100,7 +113,7 @@ export function DashboardView({
       label: 'EBITDA margin',
       value: formatPercent(ebitdamPct[n]),
       positive: marginDelta >= 0,
-      deltaText: `${marginDelta >= 0 ? '+' : ''}${marginDelta.toFixed(1)} pts`,
+      deltaText: Number.isFinite(marginDelta) ? `${marginDelta >= 0 ? '+' : ''}${marginDelta.toFixed(1)} pts` : '—',
       series: ebitdamPct,
       color: CHART_PALETTE[1],
     },
@@ -116,7 +129,7 @@ export function DashboardView({
       label: 'ROE',
       value: formatPercent(roeSeries[n] * 100),
       positive: roeDelta >= 0,
-      deltaText: `${roeDelta >= 0 ? '+' : ''}${(roeDelta * 100).toFixed(1)} pts`,
+      deltaText: Number.isFinite(roeDelta) ? `${roeDelta >= 0 ? '+' : ''}${(roeDelta * 100).toFixed(1)} pts` : '—',
       series: roeSeries,
       color: CHART_PALETTE[3],
     },
@@ -124,7 +137,9 @@ export function DashboardView({
       label: 'Net debt / EBITDA',
       value: formatMultiple(ndSeries[n]),
       positive: ndImprovement >= 0,
-      deltaText: `${ndImprovement >= 0 ? '-' : '+'}${Math.abs(ndImprovement).toFixed(2)}x`,
+      deltaText: Number.isFinite(ndImprovement)
+        ? `${ndImprovement >= 0 ? '-' : '+'}${Math.abs(ndImprovement).toFixed(2)}x`
+        : '—',
       series: ndSeries,
       color: CHART_PALETTE[0],
     },
@@ -132,7 +147,9 @@ export function DashboardView({
       label: 'Free cash flow',
       value: `${sym}${formatNumber(fcf[n], company.currency)}`,
       positive: fcfDelta >= 0,
-      deltaText: `${fcfDelta >= 0 ? '+' : ''}${formatNumber(fcfDelta, company.currency)}`,
+      deltaText: Number.isFinite(fcfDelta)
+        ? `${fcfDelta >= 0 ? '+' : ''}${formatNumber(fcfDelta, company.currency)}`
+        : '—',
       series: fcf,
       color: CHART_PALETTE[1],
     },
@@ -180,11 +197,36 @@ export function DashboardView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2>Dashboard</h2>
+          {onOpenForensics ? (
+            <button
+              type="button"
+              onClick={onOpenForensics}
+              className="inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium font-num transition-colors cursor-pointer hover:border-[var(--border-strong)]"
+              style={{
+                background: forensicSummary.redFlags.length > 0 ? 'rgba(244, 63, 94, 0.08)' : 'rgba(16, 185, 129, 0.08)',
+                borderColor: forensicSummary.redFlags.length > 0 ? 'rgba(244, 63, 94, 0.28)' : 'rgba(16, 185, 129, 0.28)',
+                color: forensicSummary.redFlags.length > 0 ? 'var(--sem-neg)' : 'var(--sem-pos)',
+              }}
+              title="Open full Forensic Accounting & Earnings Quality scorecard"
+            >
+              {forensicSummary.redFlags.length > 0 ? (
+                <ShieldAlert className="w-3.5 h-3.5" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
+              <span>
+                F-Score {forensicSummary.piotroskiFScore}/9 ·{' '}
+                {forensicSummary.redFlags.length > 0
+                  ? `${forensicSummary.redFlags.length} Flag${forensicSummary.redFlags.length === 1 ? '' : 's'}`
+                  : 'Clean'}
+              </span>
+            </button>
+          ) : null}
           {mode === 'analysis' && !showBriefCard && onShowBrief && (
             <button
               type="button"
               onClick={onShowBrief}
-              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer"
               style={{
                 background: 'var(--mode-accent-soft)',
                 borderColor: 'var(--mode-accent-border)',
@@ -196,20 +238,32 @@ export function DashboardView({
             </button>
           )}
         </div>
-        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          {company.name} ({company.ticker}
-          {mode === 'analysis' && company.exchange ? ` · ${company.exchange}` : ''}) ·{' '}
-          {company.accountingStandard} ·{' '}
-          {mode === 'company'
-            ? company.isIllustrativeDemo
-              ? 'Private demo workspace'
-              : 'Uploaded company report'
-            : company.isIllustrativeDemo
-              ? 'Illustrative demo dataset'
-              : safeSources.length > 0
-                ? 'Web market intelligence'
-                : 'Company dataset'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenResearchMemo && (
+            <button
+              type="button"
+              onClick={onOpenResearchMemo}
+              className="btn btn-tactile-press text-xs py-1 px-2.5 inline-flex items-center gap-1.5"
+            >
+              <FileText className="w-3.5 h-3.5 text-[var(--mode-accent)]" />
+              Generate Research Memo
+            </button>
+          )}
+          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+            {company.name} ({company.ticker}
+            {mode === 'analysis' && company.exchange ? ` · ${company.exchange}` : ''}) ·{' '}
+            {company.accountingStandard} ·{' '}
+            {mode === 'company'
+              ? company.isIllustrativeDemo
+                ? 'Private demo workspace'
+                : 'Uploaded company report'
+              : company.isIllustrativeDemo
+                ? 'Illustrative demo dataset'
+                : safeSources.length > 0
+                  ? 'Web market intelligence'
+                  : 'Company dataset'}
+          </span>
+        </div>
       </div>
 
       {mode === 'analysis' && safeSources.length > 0 && (
@@ -295,7 +349,7 @@ export function DashboardView({
               <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>EV / EBITDA</span>
               <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.evToEbitda)}</span>
             </div>
-            {typeof company.marketMetrics?.beta === 'number' && (
+            {typeof company.marketMetrics?.beta === 'number' && Number.isFinite(company.marketMetrics.beta) && (
               <div>
                 <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>Beta (1Y)</span>
                 <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>
@@ -314,21 +368,23 @@ export function DashboardView({
             <span>{sym} {company.unitLabel} · shaded = {company.assumptions.sc} forecast</span>
           </div>
           <div className="pb">
-            <ComboChart
-              labels={combinedYears}
-              bars={[
-                { name: 'Revenue', color: CHART_PALETTE[0], values: [...rev, ...forecast.map((x) => x.rev)] },
-                { name: 'EBITDA', color: CHART_PALETTE[1], values: [...ebitda, ...forecast.map((x) => x.ebitda)] },
-              ]}
-              line={{
-                name: 'EBITDA margin',
-                color: CHART_PALETTE[3],
-                values: [...ebitdamPct, ...forecast.map((x) => x.mg)],
-              }}
-              forecastStartIndex={histYears.length}
-              currency={company.currency}
-              ariaLabel={`Revenue and EBITDA ${histYears.length}-year actual and ${fcYears.length}-year forecast combo chart`}
-            />
+            <ErrorBoundary moduleName="Revenue & EBITDA Chart" compact resetKey={company.id}>
+              <ComboChart
+                labels={combinedYears}
+                bars={[
+                  { name: 'Revenue', color: CHART_PALETTE[0], values: [...rev, ...forecast.map((x) => x.rev)] },
+                  { name: 'EBITDA', color: CHART_PALETTE[1], values: [...ebitda, ...forecast.map((x) => x.ebitda)] },
+                ]}
+                line={{
+                  name: 'EBITDA margin',
+                  color: CHART_PALETTE[3],
+                  values: [...ebitdamPct, ...forecast.map((x) => x.mg)],
+                }}
+                forecastStartIndex={histYears.length}
+                currency={company.currency}
+                ariaLabel={`Revenue and EBITDA ${histYears.length}-year actual and ${fcYears.length}-year forecast combo chart`}
+              />
+            </ErrorBoundary>
           </div>
         </div>
 
@@ -338,11 +394,13 @@ export function DashboardView({
             <span>% of revenue</span>
           </div>
           <div className="pb">
-            <StackedPercentChart
-              labels={histYears}
-              series={costStructure}
-              ariaLabel={`${histYears.length}-year cost structure breakdown`}
-            />
+            <ErrorBoundary moduleName="Cost Structure Chart" compact resetKey={company.id}>
+              <StackedPercentChart
+                labels={histYears}
+                series={costStructure}
+                ariaLabel={`${histYears.length}-year cost structure breakdown`}
+              />
+            </ErrorBoundary>
           </div>
         </div>
 
@@ -352,16 +410,18 @@ export function DashboardView({
             <span>{sym} {company.unitLabel}</span>
           </div>
           <div className="pb">
-            <ComboChart
-              labels={histYears}
-              bars={[
-                { name: 'Net profit', color: CHART_PALETTE[2], values: pat },
-                { name: 'Operating cash flow', color: CHART_PALETTE[1], values: inputs.cfo },
-                { name: 'Free cash flow', color: CHART_PALETTE[3], values: fcf },
-              ]}
-              currency={company.currency}
-              ariaLabel="Cash flow versus net profit"
-            />
+            <ErrorBoundary moduleName="Cash Flow Chart" compact resetKey={company.id}>
+              <ComboChart
+                labels={histYears}
+                bars={[
+                  { name: 'Net profit', color: CHART_PALETTE[2], values: pat },
+                  { name: 'Operating cash flow', color: CHART_PALETTE[1], values: inputs.cfo },
+                  { name: 'Free cash flow', color: CHART_PALETTE[3], values: fcf },
+                ]}
+                currency={company.currency}
+                ariaLabel="Cash flow versus net profit"
+              />
+            </ErrorBoundary>
           </div>
         </div>
 
@@ -371,16 +431,18 @@ export function DashboardView({
             <span>times</span>
           </div>
           <div className="pb">
-            <MultiLineChart
-              labels={histYears}
-              series={[
-                { name: 'Debt / equity', color: CHART_PALETTE[0], values: deSeries },
-                { name: 'Net debt / EBITDA', color: CHART_PALETTE[4], values: ndSeries },
-              ]}
-              zeroBase
-              formatValue={formatMultiple}
-              ariaLabel="Debt to equity and net debt to EBITDA trend"
-            />
+            <ErrorBoundary moduleName="Leverage Chart" compact resetKey={company.id}>
+              <MultiLineChart
+                labels={histYears}
+                series={[
+                  { name: 'Debt / equity', color: CHART_PALETTE[0], values: deSeries },
+                  { name: 'Net debt / EBITDA', color: CHART_PALETTE[4], values: ndSeries },
+                ]}
+                zeroBase
+                formatValue={formatMultiple}
+                ariaLabel="Debt to equity and net debt to EBITDA trend"
+              />
+            </ErrorBoundary>
           </div>
         </div>
 
@@ -445,8 +507,15 @@ export function DashboardView({
         </div>
 
         <div className="col-span-12">
+          <ErrorBoundary moduleName="Cash Flow Waterfall" compact resetKey={company.id}>
+            <CashFlowWaterfallCard company={company} />
+          </ErrorBoundary>
+        </div>
+
+        <div className="col-span-12">
           <ForensicScorecard
             company={company}
+            mode={mode}
             compact
             onAskCopilot={onAskCopilot}
             onOpenFull={onOpenForensics}

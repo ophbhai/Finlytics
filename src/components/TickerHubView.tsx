@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Pin, Search } from 'lucide-react';
 import type { CompanyProfile } from '../finance/types.ts';
 import { formatNumber, getCurrencySymbol, getShortUnitLabel, getValue } from '../finance/engine.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
 import type { MarketScope, MarketSearchCandidate, TimelinePreset } from '../server/marketSearch.ts';
 
@@ -15,14 +16,34 @@ interface CuratedTicker {
 }
 
 const CURATED_TICKERS: CuratedTicker[] = [
-  { ticker: 'AAPL', symbol: 'AAPL', name: 'Apple Inc.', market: 'US', exchange: 'NASDAQ', sector: 'Technology' },
-  { ticker: 'MSFT', symbol: 'MSFT', name: 'Microsoft Corporation', market: 'US', exchange: 'NASDAQ', sector: 'Technology' },
+  { ticker: 'AAPL', symbol: 'AAPL', name: 'Apple Inc.', market: 'US', exchange: 'NASDAQ', sector: 'US Big Tech' },
+  { ticker: 'MSFT', symbol: 'MSFT', name: 'Microsoft Corporation', market: 'US', exchange: 'NASDAQ', sector: 'US Big Tech' },
   { ticker: 'NVDA', symbol: 'NVDA', name: 'NVIDIA Corporation', market: 'US', exchange: 'NASDAQ', sector: 'Semiconductors' },
-  { ticker: 'GOOG', symbol: 'GOOG', name: 'Alphabet Inc.', market: 'US', exchange: 'NASDAQ', sector: 'Communication Services' },
-  { ticker: 'RELIANCE', symbol: 'RELIANCE.NS', name: 'Reliance Industries Ltd', market: 'IN', exchange: 'NSE', sector: 'Energy & Conglomerate' },
+  { ticker: 'GOOG', symbol: 'GOOG', name: 'Alphabet Inc.', market: 'US', exchange: 'NASDAQ', sector: 'US Big Tech' },
+  { ticker: 'RELIANCE', symbol: 'RELIANCE.NS', name: 'Reliance Industries Ltd', market: 'IN', exchange: 'NSE', sector: 'Energy' },
   { ticker: 'TCS', symbol: 'TCS.NS', name: 'Tata Consultancy Services Ltd', market: 'IN', exchange: 'NSE', sector: 'IT Services' },
   { ticker: 'INFY', symbol: 'INFY.NS', name: 'Infosys Limited', market: 'IN', exchange: 'NSE', sector: 'IT Services' },
-  { ticker: 'ITC', symbol: 'ITC.NS', name: 'ITC Limited', market: 'IN', exchange: 'NSE', sector: 'Consumer Defensive' },
+  { ticker: 'ITC', symbol: 'ITC.NS', name: 'ITC Limited', market: 'IN', exchange: 'NSE', sector: 'FMCG' },
+  { ticker: 'HDFCBANK', symbol: 'HDFCBANK.NS', name: 'HDFC Bank Limited', market: 'IN', exchange: 'NSE', sector: 'Banking & Financials' },
+  { ticker: 'SUNPHARMA', symbol: 'SUNPHARMA.NS', name: 'Sun Pharmaceutical Ltd', market: 'IN', exchange: 'NSE', sector: 'Pharma' },
+];
+
+interface SectorHeatTile {
+  sector: string;
+  dailyPct: number;
+  monthlyPct: number;
+  market: MarketScope;
+  sampleQuery: string;
+}
+
+const SECTOR_HEATMAP: SectorHeatTile[] = [
+  { sector: 'IT Services', dailyPct: 1.42, monthlyPct: 4.8, market: 'IN', sampleQuery: 'TCS' },
+  { sector: 'Banking & Financials', dailyPct: 0.68, monthlyPct: 2.1, market: 'IN', sampleQuery: 'HDFCBANK' },
+  { sector: 'Energy', dailyPct: -0.54, monthlyPct: 1.7, market: 'IN', sampleQuery: 'RELIANCE' },
+  { sector: 'FMCG', dailyPct: -0.28, monthlyPct: -1.3, market: 'IN', sampleQuery: 'ITC' },
+  { sector: 'Pharma', dailyPct: 0.94, monthlyPct: 6.2, market: 'IN', sampleQuery: 'SUNPHARMA' },
+  { sector: 'US Big Tech', dailyPct: 1.18, monthlyPct: 5.4, market: 'US', sampleQuery: 'MSFT' },
+  { sector: 'Semiconductors', dailyPct: 2.64, monthlyPct: 11.9, market: 'US', sampleQuery: 'NVDA' },
 ];
 
 interface TickerHubViewProps {
@@ -43,6 +64,8 @@ export function TickerHubView({
   onLoadedWebCompany,
 }: TickerHubViewProps) {
   const currentYear = new Date().getFullYear();
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const lastSearchedRef = useRef('');
   const [marketFilter, setMarketFilter] = useState<MarketScope>('ALL');
   const [timelinePreset, setTimelinePreset] = useState<TimelinePreset>('5Y');
   const [customStartYear, setCustomStartYear] = useState<number>(currentYear - 9);
@@ -52,6 +75,14 @@ export function TickerHubView({
   const [loadingSym, setLoadingSym] = useState<string | null>(null);
   const [searchHits, setSearchHits] = useState<MarketSearchCandidate[]>([]);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [heatHorizon, setHeatHorizon] = useState<'1D' | '1M'>('1D');
+  const [selectedSector, setSelectedSector] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
 
   const activeTimeline =
     timelinePreset === 'custom'
@@ -66,30 +97,52 @@ export function TickerHubView({
       ? `${Math.min(customStartYear, customEndYear)}–${Math.max(customStartYear, customEndYear)}`
       : timelinePreset;
 
-  const visibleCurated = CURATED_TICKERS.filter(
-    (item) => marketFilter === 'ALL' || item.market === marketFilter,
-  );
+  const visibleCurated = CURATED_TICKERS.filter((item) => {
+    const marketOk = marketFilter === 'ALL' || item.market === marketFilter;
+    const sectorOk = !selectedSector || item.sector === selectedSector;
+    return marketOk && sectorOk;
+  });
 
-  async function runSearch() {
+  async function runSearch(isDebounced = false) {
     const q = query.trim();
-    if (!q || searching) return;
+    if (!q) return;
+    if (!isDebounced && searching) return;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    lastSearchedRef.current = `${marketFilter}:${q}`;
     setSearching(true);
     setErrMsg(null);
     try {
       const headers = await optionalAuthHeaders();
-      const resp = await fetch(
+      const resp = await fetchWithResilience(
         `/api/market/search?q=${encodeURIComponent(q)}&market=${marketFilter}`,
         { headers },
+        { timeoutMs: 15000, retries: 1, signal: controller.signal },
       );
       const json = await resp.json();
       if (!resp.ok) throw new Error(json.error || 'Search failed');
       setSearchHits(Array.isArray(json.candidates) ? json.candidates : []);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Market search failed');
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setErrMsg(formatApiErrorMessage(err, 'Market search failed'));
     } finally {
-      setSearching(false);
+      if (searchAbortRef.current === controller) {
+        setSearching(false);
+      }
     }
   }
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) return;
+    const key = `${marketFilter}:${q}`;
+    if (key === lastSearchedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void runSearch(true);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query, marketFilter]);
 
   async function loadTicker(cand: {
     ticker: string;
@@ -104,21 +157,25 @@ export function TickerHubView({
     setErrMsg(null);
     try {
       const headers = await optionalAuthHeaders();
-      const resp = await fetch('/api/market/load', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({
-          ...cand,
-          timeline: activeTimeline,
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/market/load',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({
+            ...cand,
+            timeline: activeTimeline,
+          }),
+        },
+        { timeoutMs: 25000, retries: 1 },
+      );
       const json = await resp.json();
       if (!resp.ok || !json.company) {
         throw new Error(json.error || `Could not load ${cand.ticker}`);
       }
       onLoadedWebCompany(json.company as CompanyProfile, json.notice || `Loaded ${cand.ticker}`);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Failed to fetch company statements');
+      setErrMsg(formatApiErrorMessage(err, 'Failed to fetch company statements'));
     } finally {
       setLoadingSym(null);
     }
@@ -164,7 +221,7 @@ export function TickerHubView({
       {/* Live Search Panel */}
       <div className="panel pb space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center flex-1 min-w-[220px] bg-[#09090d] border border-[#272730] rounded-[6px] px-2.5">
+          <div className="flex items-center flex-1 min-w-[220px] bg-[#050506] border border-white/[0.10] rounded-[6px] px-2.5">
             <Search size={14} className="text-[#7c7c88] shrink-0" />
             <input
               type="search"
@@ -180,7 +237,7 @@ export function TickerHubView({
           <button
             type="button"
             className="btn pri text-xs py-2 px-3"
-            onClick={runSearch}
+            onClick={() => void runSearch(false)}
             disabled={searching || !query.trim()}
           >
             {searching ? 'Searching…' : `Search Markets (${timelineLabel})`}
@@ -221,7 +278,7 @@ export function TickerHubView({
         )}
 
         {loadingSym && (
-          <div className="rounded-[5px] border border-white/30 bg-[#111118] px-3 py-2 text-xs text-white">
+          <div className="rounded-[5px] border border-white/30 bg-[#111114] px-3 py-2 text-xs text-white">
             Ingesting {timelineLabel} audited financials for {loadingSym}…
             <div className="load-bar mt-1.5">
               <i style={{ width: '75%' }} />
@@ -236,7 +293,7 @@ export function TickerHubView({
             {searchHits.map((cand) => (
               <div
                 key={`${cand.market}-${cand.ticker}`}
-                className="rounded-[6px] border border-[#24242f] bg-[#0c0c12] px-3 py-2 flex items-center justify-between gap-2"
+                className="rounded-[6px] border border-white/[0.10] bg-[#0b0b0d] px-3 py-2 flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white num">
@@ -261,10 +318,97 @@ export function TickerHubView({
         )}
       </div>
 
+      {/* Global Market Pulse & Sector Heatmap */}
+      <div className="panel">
+        <div className="ph">
+          <div className="flex items-center gap-2">
+            <span>Global Market Pulse &amp; Sector Heatmap</span>
+            {selectedSector && (
+              <button
+                type="button"
+                className="text-[10.5px] font-medium text-[var(--mode-accent)] hover:underline cursor-pointer"
+                onClick={() => setSelectedSector(null)}
+              >
+                Clear filter ({selectedSector}) ×
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-[var(--text-muted)]">Indicative momentum · click tile to filter</span>
+            <div className="seg" role="group" aria-label="Sector heatmap period">
+              {(['1D', '1M'] as const).map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  className={`btn text-[10.5px] py-0.5 px-2 ${heatHorizon === h ? 'act' : ''}`}
+                  onClick={() => setHeatHorizon(h)}
+                >
+                  {h === '1D' ? 'Daily' : 'Monthly'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="p-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {SECTOR_HEATMAP.map((tile) => {
+            const val = heatHorizon === '1D' ? tile.dailyPct : tile.monthlyPct;
+            const positive = val >= 0;
+            const intensity = Math.min(0.28, 0.06 + Math.abs(val) * (heatHorizon === '1D' ? 0.08 : 0.02));
+            const isSelected = selectedSector === tile.sector;
+            return (
+              <button
+                key={tile.sector}
+                type="button"
+                onClick={() => {
+                  if (isSelected) {
+                    setSelectedSector(null);
+                  } else {
+                    setSelectedSector(tile.sector);
+                    if (marketFilter !== 'ALL' && marketFilter !== tile.market) {
+                      setMarketFilter('ALL');
+                    }
+                  }
+                }}
+                style={{
+                  background: positive
+                    ? `rgba(16, 185, 129, ${intensity.toFixed(3)})`
+                    : `rgba(244, 63, 94, ${intensity.toFixed(3)})`,
+                  borderColor: isSelected
+                    ? 'var(--mode-accent)'
+                    : positive
+                      ? 'rgba(16, 185, 129, 0.28)'
+                      : 'rgba(244, 63, 94, 0.28)',
+                }}
+                className={`rounded-[6px] border px-2.5 py-2 text-left transition-all cursor-pointer hover:brightness-110 ${
+                  isSelected ? 'ring-1 ring-[var(--mode-accent)]' : ''
+                }`}
+              >
+                <div className="text-[10.5px] font-medium text-[var(--text-primary)] leading-tight truncate">
+                  {tile.sector}
+                </div>
+                <div
+                  className="text-[13px] font-semibold font-num mt-1"
+                  style={{ color: positive ? 'var(--sem-pos)' : 'var(--sem-neg)' }}
+                >
+                  {positive ? '+' : ''}
+                  {val.toFixed(2)}%
+                </div>
+                <div className="text-[9.5px] text-[var(--text-muted)] mt-0.5 uppercase tracking-wide">
+                  {tile.market === 'US' ? 'US' : 'India'} · {heatHorizon}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Curated Quick-Load Directory */}
       <div className="panel">
         <div className="ph">
-          Featured US & Indian Equities
+          <span>
+            Featured US &amp; Indian Equities
+            {selectedSector ? ` · ${selectedSector}` : ''}
+          </span>
           <span>One-click {timelineLabel} statement ingestion</span>
         </div>
         <div className="pb grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -275,7 +419,7 @@ export function TickerHubView({
             return (
               <div
                 key={item.ticker}
-                className="rounded-[6px] border border-[#20202a] bg-[#0b0b10] p-2.5 flex flex-col justify-between gap-2"
+                className="rounded-[6px] border border-white/[0.08] bg-[#0b0b0d] p-2.5 flex flex-col justify-between gap-2"
               >
                 <div>
                   <div className="flex items-center justify-between gap-1">
@@ -593,7 +737,7 @@ export function WatchlistView({
                   </div>
                   <div>
                     <div className="text-[10px] text-[#7c7c88]">EBITDA %</div>
-                    <div className="text-white font-medium">{ebitdam.toFixed(1)}%</div>
+                    <div className="text-white font-medium">{Number.isFinite(ebitdam) ? `${ebitdam.toFixed(1)}%` : '—'}</div>
                   </div>
                 </div>
 

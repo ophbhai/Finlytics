@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   DEFAULT_ASSUMPTIONS,
   SCENARIO_LABELS,
@@ -15,6 +16,7 @@ import {
   type CompanyProfile,
 } from '../finance/types.ts';
 import { CHART_PALETTE, MultiLineChart, SignedBarChart } from './Charts.tsx';
+import { ScenarioControlBar } from './ScenarioControlBar.tsx';
 
 interface ForecastViewProps {
   company: CompanyProfile;
@@ -42,8 +44,11 @@ const SLIDERS: Array<{
 export function ForecastView({ company, onUpdateAssumptions, onOpenOutlook }: ForecastViewProps) {
   const inputs = company.inputs;
   const A = company.assumptions;
-  const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
-  const fcYears = getForecastYears(histYears);
+  const histYears = useMemo(
+    () => (company.years.length ? company.years : [...HISTORICAL_YEARS]),
+    [company.years],
+  );
+  const fcYears = useMemo(() => getForecastYears(histYears), [histYears]);
   const n = histYears.length - 1;
   const latestYr = histYears[n] ?? 'FY24';
   const lastFcYr = fcYears[fcYears.length - 1] ?? 'FY29';
@@ -56,11 +61,15 @@ export function ForecastView({ company, onUpdateAssumptions, onOpenOutlook }: Fo
     reinvestmentAndTaxSeries,
     scenarioRuns,
     terminalValid,
-  } = computeForecastChartData(inputs, A, n, histYears);
+  } = useMemo(
+    () => computeForecastChartData(inputs, A, n, histYears),
+    [inputs, A, n, histYears],
+  );
 
   const revLatest = getValue(inputs, 'rev', n);
+  const revPrev = getValue(inputs, 'rev', Math.max(0, n - 1));
   const ebitdaLatest = getValue(inputs, 'ebitda', n);
-  const prevRevGrowth = (revLatest / getValue(inputs, 'rev', n - 1) - 1) * 100;
+  const prevRevGrowth = revPrev > 0 && Number.isFinite(revLatest) ? (revLatest / revPrev - 1) * 100 : NaN;
   const ebitdaMarginLatest = getValue(inputs, 'ebitdam', n) * 100;
   const lastForecast = forecast[forecast.length - 1];
   const activeCagr =
@@ -109,6 +118,9 @@ export function ForecastView({ company, onUpdateAssumptions, onOpenOutlook }: Fo
             AI Forecast & Outlook →
           </button>
         )}
+      </div>
+      <div className="mt-2.5">
+        <ScenarioControlBar company={company} onUpdateAssumptions={onUpdateAssumptions} />
       </div>
       <div className="grid grid-cols-12 gap-2.5 mt-2.5 items-start">
         <div className="col-span-12 lg:col-span-5 space-y-2.5">
@@ -283,7 +295,7 @@ export function ForecastView({ company, onUpdateAssumptions, onOpenOutlook }: Fo
             </div>
             <div className="pb">
               {!terminalValid && (
-                <div className="mb-2 px-2.5 py-1.5 rounded-[5px] border border-[#2c2c34] bg-[#101015] text-xs text-[#c7c7cf]">
+                <div className="mb-2 px-2.5 py-1.5 rounded-[5px] border border-[#2c2c34] bg-[#111114] text-xs text-[#c7c7cf]">
                   WACC ({A.w}%) must exceed terminal growth ({A.tg}%) to compute terminal value. Showing 5-year PV of FCFF only.
                 </div>
               )}

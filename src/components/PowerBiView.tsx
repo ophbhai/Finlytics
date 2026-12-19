@@ -75,7 +75,7 @@ export function PowerBiView({
         </a>
       </div>
 
-      <div className="panel pb bg-[#0a0a0c]">
+      <div className="panel pb bg-[#0b0b0d]">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {kpis.map((k) => (
             <div key={k.label} className="panel px-3 py-2.5">

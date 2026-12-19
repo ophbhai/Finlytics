@@ -95,9 +95,22 @@ export function LandingPreviewCard({
   const selectedStatement = security.statements[selectedCitationIdx] ?? security.statements[0];
 
   return (
-    <div className="h-full flex flex-col rounded-xl bg-[#11141B]/95 border border-white/[0.1] backdrop-blur-sm overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
+    <div className="h-full flex flex-col rounded-xl bg-[#0b0b0d]/95 border border-white/[0.1] backdrop-blur-sm overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
+      {/* Subtle Terminal Window Chrome */}
+      <div className="px-4 py-2 border-b border-white/[0.05] bg-[#050506] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          <span className="w-2.5 h-2.5 rounded-full bg-white/[0.14]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-white/[0.14]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-white/[0.14]" />
+        </div>
+        <span className="text-[10px] font-mono text-[#64748B] tracking-wide truncate">
+          finlytics.terminal / {security.ticker.toLowerCase()}
+        </span>
+        <span className="w-10" aria-hidden="true" />
+      </div>
+
       {/* Preview Card Header */}
-      <div className="px-5 pt-4 pb-3.5 border-b border-white/[0.06] flex items-start justify-between gap-4 bg-[#151922]/60">
+      <div className="px-5 pt-4 pb-3.5 border-b border-white/[0.06] flex items-start justify-between gap-4 bg-[#111114]/60">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2.5 flex-wrap">
             <span className="num text-base font-semibold text-[#F4F5F7] tracking-tight">
@@ -105,8 +118,12 @@ export function LandingPreviewCard({
             </span>
             <span className="text-xs text-[#94A3B8] truncate">{security.name}</span>
           </div>
-          <div className="text-[11px] text-[#7D8BA1] mt-0.5">
-            {security.exchange} · Delayed / Simulated Feed
+          <div className="text-[11px] text-[#7D8BA1] mt-0.5 flex items-center gap-1.5">
+            <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-65" />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
+            </span>
+            <span>{security.exchange} · Delayed / Simulated Feed</span>
           </div>
         </div>
         <div className="text-right shrink-0">
@@ -132,7 +149,7 @@ export function LandingPreviewCard({
       <div
         role="tablist"
         aria-label="Terminal preview modules"
-        className="flex items-center gap-1 px-4 py-2 border-b border-white/[0.08] bg-[#0D1016] overflow-x-auto"
+        className="flex items-center gap-1 px-4 py-2 border-b border-white/[0.08] bg-[#0b0b0d] overflow-x-auto"
       >
         {[
           { id: 'dcf' as PreviewTab, label: 'Live DCF Model', icon: TrendingUp },
@@ -150,7 +167,7 @@ export function LandingPreviewCard({
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-150 ${
                 active
-                  ? 'bg-[#1A212E] text-[#F4F5F7] border border-white/[0.12]'
+                  ? 'bg-[#18181c] text-[#F4F5F7] border border-white/[0.12]'
                   : 'bg-transparent text-[#94A3B8] border border-transparent hover:text-[#F4F5F7] hover:bg-white/[0.04]'
               }`}
             >
@@ -188,7 +205,7 @@ export function LandingPreviewCard({
                   </div>
                 </div>
                 <div
-                  className="inline-flex rounded-[5px] border border-white/[0.08] bg-[#0D1016] p-0.5 shrink-0"
+                  className="inline-flex rounded-[5px] border border-white/[0.08] bg-[#0b0b0d] p-0.5 shrink-0"
                   role="group"
                   aria-label="Preview chart timeframe"
                 >
@@ -213,7 +230,7 @@ export function LandingPreviewCard({
               </div>
 
               {/* Interactive SVG Sparkline with Hover Tooltips */}
-              <div className="relative rounded-md bg-[#0B0E14] border border-white/[0.06] px-2 py-1.5">
+              <div className="relative rounded-md bg-[#050506] border border-white/[0.06] px-2 py-1.5">
                 <svg
                   viewBox={`0 0 ${chartWidth} ${chartHeight}`}
                   className="w-full h-[138px] block overflow-visible"
@@ -269,7 +286,7 @@ export function LandingPreviewCard({
                     cy={activePoint.y}
                     r="4"
                     fill="#F4F5F7"
-                    stroke="#0B0E14"
+                    stroke="#050506"
                     strokeWidth="2"
                   />
 
@@ -292,7 +309,7 @@ export function LandingPreviewCard({
 
                 {hoveredIdx !== null && (
                   <div
-                    className="pointer-events-none absolute top-2 right-3 px-2.5 py-1 rounded bg-[#161B24] border border-white/[0.14] text-[11px] text-[#F4F5F7] shadow-lg"
+                    className="pointer-events-none absolute top-2 right-3 px-2.5 py-1 rounded bg-[#111114] border border-white/[0.14] text-[11px] text-[#F4F5F7] shadow-lg"
                   >
                     <span className="text-[#94A3B8] mr-1.5">{activePoint.label}</span>
                     <span className="num font-semibold">
@@ -403,7 +420,7 @@ export function LandingPreviewCard({
                           onClick={() => setSelectedCitationIdx(idx)}
                           className={`border-b border-white/[0.06] last:border-b-0 cursor-pointer transition-colors ${
                             active
-                              ? 'bg-[#171E2B] text-[#F4F5F7]'
+                              ? 'bg-[#18181c] text-[#F4F5F7]'
                               : 'text-[#CBD5E1] hover:bg-white/[0.03]'
                           }`}
                         >
@@ -426,7 +443,7 @@ export function LandingPreviewCard({
                 </table>
               </div>
 
-              <div className="rounded-md bg-[#0B0E14] border border-white/[0.08] px-3.5 py-2.5">
+              <div className="rounded-md bg-[#050506] border border-white/[0.08] px-3.5 py-2.5">
                 <div className="text-[11px] uppercase tracking-[0.06em] text-[#7FA6C9] font-medium">
                   Source Audit Trail
                 </div>
@@ -443,7 +460,7 @@ export function LandingPreviewCard({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
-                className="inline-flex rounded-[5px] border border-white/[0.08] bg-[#0D1016] p-0.5"
+                className="inline-flex rounded-[5px] border border-white/[0.08] bg-[#0b0b0d] p-0.5"
                 role="group"
                 aria-label="Normalized display currency"
               >

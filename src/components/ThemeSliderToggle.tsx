@@ -18,7 +18,7 @@ export function ThemeSliderToggle({ theme, onToggle }: ThemeSliderToggleProps) {
       onClick={onToggle}
       className="h-8 w-16 rounded-full p-1 border relative flex items-center justify-between cursor-pointer shrink-0 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2"
       style={{
-        background: isLight ? '#E2E8F0' : '#151922',
+        background: isLight ? '#E2E8F0' : '#18181C',
         borderColor: isLight ? '#CBD5E1' : 'rgba(255,255,255,0.12)',
         boxShadow: isLight
           ? 'inset 0 1px 2px rgba(15,23,42,0.08)'

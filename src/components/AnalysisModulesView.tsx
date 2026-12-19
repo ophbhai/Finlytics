@@ -12,12 +12,16 @@ import {
 import { HISTORICAL_YEARS, type CompanyProfile } from '../finance/types.ts';
 import { CHART_PALETTE, MultiLineChart } from './Charts.tsx';
 import { ForensicScorecard } from './ForensicScorecard.tsx';
+import { CustomRatioBuilder, DuPontTreeCard } from './DuPontAndCustomRatios.tsx';
+import type { AppMode } from '../navigation.ts';
 
 export function RatiosKpiView({
   company,
+  mode = 'analysis',
   onAskCopilot,
 }: {
   company: CompanyProfile;
+  mode?: AppMode;
   onAskCopilot?: (prompt: string) => void;
 }) {
   const years = company.years.length ? company.years : [...HISTORICAL_YEARS];
@@ -53,17 +57,17 @@ export function RatiosKpiView({
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2>Ratios & KPIs</h2>
-          <div className="text-xs text-[#8e8e9a] mt-0.5">
+          <div className="text-xs text-[var(--text-secondary)] mt-0.5">
             {years.length}-year profitability, return on capital, liquidity, leverage, and turnover metrics for {company.name}
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           ['ROE (' + years[n] + ')', formatPercent(getValue(company.inputs, 'roe', n) * 100)],
           ['ROCE (' + years[n] + ')', formatPercent(getValue(company.inputs, 'roce', n) * 100)],
@@ -71,13 +75,15 @@ export function RatiosKpiView({
           ['Interest Cover', formatMultiple(getValue(company.inputs, 'ic', n))],
         ].map(([label, val]) => (
           <div key={label} className="panel pb">
-            <div className="text-[11px] text-[#8e8e9a]">{label}</div>
-            <div className="num text-[22px] font-semibold text-white mt-0.5">{val}</div>
+            <div className="text-[11px] text-[var(--text-muted)] uppercase tracking-[0.06em]">{label}</div>
+            <div className="num text-[22px] font-semibold text-[var(--text-primary)] mt-1">{val}</div>
           </div>
         ))}
       </div>
 
-      <ForensicScorecard company={company} onAskCopilot={onAskCopilot} />
+      <ForensicScorecard company={company} mode={mode} onAskCopilot={onAskCopilot} />
+
+      <DuPontTreeCard company={company} />
 
       <div className="panel">
         <div className="ph">
@@ -108,6 +114,8 @@ export function RatiosKpiView({
           />
         </div>
       </div>
+
+      <CustomRatioBuilder company={company} />
 
       {groups.map((grp) => (
         <div key={grp.title} className="panel">

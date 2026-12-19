@@ -25,10 +25,13 @@ import {
 import { ILLUSTRATIVE_PEERS } from '../finance/demoData.ts';
 import { computeMean, computePercentile } from '../finance/forensics.ts';
 import { HISTORICAL_YEARS, type CompanyProfile } from '../finance/types.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
 import { CHART_PALETTE, ComboChart } from './Charts.tsx';
+import { BattleCompareSection } from './BattleCompareSection.tsx';
 
 type FxMode = 'reported' | 'INR' | 'USD';
+type CompareMode = 'table' | 'battle';
 
 function median(values: number[]): number {
   const clean = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
@@ -71,6 +74,7 @@ export function CompareView({
   onUpdateUsdInrRate,
   onAddPeerCompanies,
   onSelectCompany,
+  onAskCopilot,
 }: {
   company: CompanyProfile;
   allCompanies: CompanyProfile[];
@@ -79,7 +83,9 @@ export function CompareView({
   onUpdateUsdInrRate?: (rate: number) => void;
   onAddPeerCompanies?: (peers: CompanyProfile[], notice: string) => void;
   onSelectCompany?: (id: string) => void;
+  onAskCopilot?: (prompt: string) => void;
 }) {
+  const [compareMode, setCompareMode] = useState<CompareMode>('table');
   const [includeCrossBorder, setIncludeCrossBorder] = useState(true);
   const [fxMode, setFxMode] = useState<FxMode>(() => {
     if (preferredCurrency === 'INR' || preferredCurrency === 'USD') {
@@ -128,17 +134,17 @@ export function CompareView({
       setUsdInrRate(company.marketMetrics.usdInrRate);
       return;
     }
-    let cancelled = false;
-    fetch('/api/market/fx')
+    const controller = new AbortController();
+    fetchWithResilience('/api/market/fx', {}, { timeoutMs: 10000, retries: 1, signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { usdInrRate?: number } | null) => {
-        if (!cancelled && data?.usdInrRate) {
+        if (!controller.signal.aborted && data?.usdInrRate) {
           setUsdInrRate(data.usdInrRate);
         }
       })
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [company.id, company.marketMetrics?.usdInrRate, defaultUsdInrRate]);
 
@@ -153,17 +159,23 @@ export function CompareView({
   }, [allCompanies, company.currency, fxMode, preferredCurrency]);
 
   const handleSyncLiveFx = async () => {
+    if (syncingFx) return;
     setSyncingFx(true);
+    setPeerError(null);
     try {
-      const resp = await fetch('/api/market/fx');
+      const resp = await fetchWithResilience('/api/market/fx', {}, { timeoutMs: 10000, retries: 1 });
       if (resp.ok) {
         const data = (await resp.json()) as { usdInrRate?: number };
-        if (data.usdInrRate) {
+        if (data.usdInrRate && Number.isFinite(data.usdInrRate)) {
           setUsdInrRate(data.usdInrRate);
           onUpdateUsdInrRate?.(data.usdInrRate);
           setPeerStatus(`Synced live FX rate: 1 USD = ₹${data.usdInrRate.toFixed(2)}.`);
         }
+      } else {
+        setPeerError('Could not sync live FX rate right now.');
       }
+    } catch (err) {
+      setPeerError(formatApiErrorMessage(err, 'Could not sync live FX rate.'));
     } finally {
       setSyncingFx(false);
     }
@@ -178,17 +190,21 @@ export function CompareView({
       try {
         const mkt = company.market ?? (company.currency.toUpperCase() === 'USD' ? 'US' : 'IN');
         const authHeaders = await optionalAuthHeaders();
-        const resp = await fetch('/api/market/peers', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            ticker: company.ticker,
-            sector: company.sector,
-            market: mkt,
-            maxPeers: 5,
-            includeCrossBorder: crossBorder,
-          }),
-        });
+        const resp = await fetchWithResilience(
+          '/api/market/peers',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              ticker: company.ticker,
+              sector: company.sector,
+              market: mkt,
+              maxPeers: 5,
+              includeCrossBorder: crossBorder,
+            }),
+          },
+          { timeoutMs: 25000, retries: 1 },
+        );
         const json = (await resp.json()) as {
           peers?: CompanyProfile[];
           usdInrRate?: number;
@@ -216,7 +232,7 @@ export function CompareView({
           `Ingested ${fetched.length} live sector peers (${fetched.map((p) => `${p.ticker} · ${p.currency}`).join(', ')}) at 1 USD = ₹${(json.usdInrRate ?? usdInrRate).toFixed(2)}.`,
         );
       } catch (err) {
-        setPeerError(err instanceof Error ? err.message : 'Failed to fetch live peers.');
+        setPeerError(formatApiErrorMessage(err, 'Failed to fetch live peers.'));
       } finally {
         setFetchingPeers(false);
       }
@@ -443,14 +459,49 @@ export function CompareView({
 
   return (
     <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2>Peer & cross-border comparison</h2>
-        <span className="text-xs text-[#8e8e9a] num">{activeCurrencyNote}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2>Peer &amp; cross-border comparison</h2>
+          <div className="seg" role="tablist" aria-label="Comparison layout">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={compareMode === 'table'}
+              className={`btn text-[11px] py-1 px-2.5 ${compareMode === 'table' ? 'act' : ''}`}
+              onClick={() => setCompareMode('table')}
+            >
+              Full Peer Comps Table
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={compareMode === 'battle'}
+              className={`btn text-[11px] py-1 px-2.5 ${compareMode === 'battle' ? 'act' : ''}`}
+              onClick={() => setCompareMode('battle')}
+            >
+              Head-to-Head Battle
+            </button>
+          </div>
+        </div>
+        <span className="text-xs text-[var(--text-muted)] num">{activeCurrencyNote}</span>
       </div>
       <p className="mut mt-1">
-        Live sector peers auto-ingest across domestic and global markets. Toggle FX normalization or adjust USD/INR to compare multiples side by side.
+        {compareMode === 'battle'
+          ? 'Split side-by-side comparison with auto FX normalization, winner badges, 5-axis radar scoring, and indexed revenue trajectory.'
+          : 'Live sector peers auto-ingest across domestic and global markets. Toggle FX normalization or adjust USD/INR to compare multiples side by side.'}
       </p>
 
+      {compareMode === 'battle' ? (
+        <div className="mt-3">
+          <BattleCompareSection
+            defaultLeft={company}
+            companies={allCompanies}
+            usdInrRate={usdInrRate}
+            onAskCopilot={onAskCopilot}
+          />
+        </div>
+      ) : (
+      <>
       <div className="panel px-3 py-2.5 my-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -893,6 +944,8 @@ export function CompareView({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

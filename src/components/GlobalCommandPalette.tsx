@@ -19,6 +19,7 @@ interface GlobalCommandPaletteProps {
   onClose: () => void;
   items: PaletteItem[];
   placeholder?: string;
+  showExchangeFilters?: boolean;
 }
 
 const GROUP_ICONS: Record<PaletteGroup, typeof Building2> = {
@@ -32,13 +33,30 @@ export function GlobalCommandPalette({
   onClose,
   items,
   placeholder = 'Jump to a ticker, action, or workspace view…',
+  showExchangeFilters = false,
 }: GlobalCommandPaletteProps) {
   const [query, setQuery] = useState('');
+  const [exchangeFilter, setExchangeFilter] = useState<'ALL' | 'IN' | 'US'>('ALL');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const filtered = useMemo(() => filterPaletteItems(items, query), [items, query]);
+  const exchangeScopedItems = useMemo(() => {
+    if (!showExchangeFilters || exchangeFilter === 'ALL') return items;
+    return items.filter((item) => {
+      if (item.group !== 'Companies & Tickers') return true;
+      const hay = `${item.badge ?? ''} ${item.subtitle ?? ''} ${item.keywords ?? ''}`.toUpperCase();
+      if (exchangeFilter === 'IN') {
+        return hay.includes('NSE') || hay.includes('BSE') || hay.includes('INR') || hay.includes('.NS') || hay.includes('INDIA');
+      }
+      return hay.includes('NASDAQ') || hay.includes('NYSE') || hay.includes('USD') || hay.includes('US ') || hay.includes('SEC');
+    });
+  }, [items, showExchangeFilters, exchangeFilter]);
+
+  const filtered = useMemo(
+    () => filterPaletteItems(exchangeScopedItems, query),
+    [exchangeScopedItems, query],
+  );
   const grouped = useMemo(() => groupPaletteItems(filtered), [filtered]);
   const flatItems = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
 
@@ -54,6 +72,18 @@ export function GlobalCommandPalette({
   useEffect(() => {
     setActiveIdx(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -133,6 +163,52 @@ export function GlobalCommandPalette({
             Esc
           </kbd>
         </div>
+
+        {/* Lightweight Exchange Filter Chips */}
+        {showExchangeFilters && (
+          <div
+            className="px-4 py-2 border-b flex items-center gap-1.5 shrink-0"
+            style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
+            role="group"
+            aria-label="Exchange filter"
+          >
+            {(
+              [
+                ['ALL', 'All Markets'],
+                ['IN', 'India (NSE/BSE)'],
+                ['US', 'US (NYSE/NASDAQ)'],
+              ] as const
+            ).map(([code, lbl]) => {
+              const active = exchangeFilter === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    setExchangeFilter(code);
+                    setActiveIdx(0);
+                  }}
+                  className="px-2.5 py-1 rounded-[5px] text-[11px] font-medium border cursor-pointer transition-colors"
+                  style={
+                    active
+                      ? {
+                          background: 'var(--mode-accent-soft)',
+                          borderColor: 'var(--mode-accent-border)',
+                          color: 'var(--mode-accent-text)',
+                        }
+                      : {
+                          background: 'transparent',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
+                >
+                  {lbl}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Grouped Results */}
         <div

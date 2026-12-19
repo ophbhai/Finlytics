@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FINANCIAL_GLOSSARY, type GlossaryEntry } from '../finance/analytics.ts';
 import type { AppMode, UserSettings } from '../navigation.ts';
 
@@ -78,11 +78,26 @@ export function SettingsView({
   onChangeMode: (mode: AppMode) => void;
 }) {
   const [savedNotice, setSavedNotice] = useState(false);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   function updateAndAck(patch: Partial<UserSettings>) {
     onUpdateSettings(patch);
     setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1800);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      setSavedNotice(false);
+      saveTimerRef.current = null;
+    }, 1800);
   }
 
   return (
@@ -190,6 +205,28 @@ export function SettingsView({
                 }}
               >
                 Mode 2 · Analysis
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] text-[#8e8e9a] mb-1">
+              Workspace Density
+            </label>
+            <div className="seg" role="group" aria-label="Workspace density">
+              <button
+                type="button"
+                className={`btn text-xs py-1 px-2.5 ${settings.density === 'comfortable' ? 'act' : ''}`}
+                onClick={() => updateAndAck({ density: 'comfortable' })}
+              >
+                Comfortable
+              </button>
+              <button
+                type="button"
+                className={`btn text-xs py-1 px-2.5 ${settings.density === 'compact' ? 'act' : ''}`}
+                onClick={() => updateAndAck({ density: 'compact' })}
+              >
+                Compact
               </button>
             </div>
           </div>

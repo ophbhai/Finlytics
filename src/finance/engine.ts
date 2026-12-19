@@ -124,7 +124,7 @@ export function evalFormula(expr: string, getVar: (id: string) => number): numbe
     while (tokens[pos] === '*' || tokens[pos] === '/') {
       const op = tokens[pos++];
       const rhs = parsePrimary();
-      val = op === '*' ? val * rhs : val / rhs;
+      val = op === '*' ? val * rhs : rhs === 0 || !Number.isFinite(rhs) ? NaN : val / rhs;
     }
     return val;
   };
@@ -185,21 +185,21 @@ export function getForecastYears(historicalYears: readonly string[] = HISTORICAL
 }
 
 export function formatNumber(n: number, currency = 'INR'): string {
-  if (!Number.isFinite(n)) return '–';
+  if (!Number.isFinite(n)) return '—';
   const locale = currency.toUpperCase() === 'INR' ? 'en-IN' : 'en-US';
   return Math.round(n).toLocaleString(locale);
 }
 
 export function formatPercent(n: number): string {
-  return Number.isFinite(n) ? `${n.toFixed(1)}%` : '–';
+  return Number.isFinite(n) ? `${n.toFixed(1)}%` : '—';
 }
 
 export function formatMultiple(n: number): string {
-  return Number.isFinite(n) ? `${n.toFixed(2)}x` : '–';
+  return Number.isFinite(n) ? `${n.toFixed(2)}x` : '—';
 }
 
 export function formatCell(row: Pick<StatementRowDef, 'm'>, val: number, currency = 'INR'): string {
-  if (!Number.isFinite(val)) return '–';
+  if (!Number.isFinite(val)) return '—';
   if (row.m === 'p') return formatPercent(val * 100);
   if (row.m === 'x') return formatMultiple(val);
   return formatNumber(val, currency);
@@ -218,7 +218,7 @@ export function computeCellDisplay(
     if (row.m || id === 'chk') return '';
     const latest = getValue(inputs, id, lastIndex);
     const base = col === 'y' ? getValue(inputs, id, lastIndex - 1) : getValue(inputs, id, 0);
-    if (!(latest > 0 && base > 0)) return '–';
+    if (!(latest > 0 && base > 0)) return '—';
     const rate = col === 'y' ? latest / base - 1 : Math.pow(latest / base, 1 / Math.max(1, lastIndex)) - 1;
     return formatPercent(rate * 100);
   }
@@ -289,13 +289,14 @@ export function computeDcf(
   const nd = getValue(inputs, 'debt', lastIndex) - getValue(inputs, 'cash', lastIndex);
   const tv = xm
     ? f[4].ebitda * xm
-    : w <= tg
+    : !Number.isFinite(w) || !Number.isFinite(tg) || w <= tg
       ? NaN
       : (f[4].fcff * (1 + tg / 100)) / ((w - tg) / 100);
-  const pvtv = tv / Math.pow(1 + w / 100, 5);
-  const ev = pv + pvtv;
-  const eq = ev - nd;
-  const px = eq / assumptions.sh;
+  const disc5 = Math.pow(1 + w / 100, 5);
+  const pvtv = Number.isFinite(tv) && disc5 > 0 ? tv / disc5 : NaN;
+  const ev = Number.isFinite(pvtv) ? pv + pvtv : NaN;
+  const eq = Number.isFinite(ev) && Number.isFinite(nd) ? ev - nd : NaN;
+  const px = Number.isFinite(eq) && Number.isFinite(assumptions.sh) && assumptions.sh > 0 ? eq / assumptions.sh : NaN;
 
   return { f, pv, tv, pvtv, ev, nd, eq, px };
 }

@@ -49,11 +49,10 @@ export const NAV_SECTIONS: NavSectionDef[] = [
     key: 'workspace',
     label: 'WORKSPACE',
     companyLabel: 'COMPANY STUDIO',
-    analysisLabel: 'MARKET RESEARCH',
+    analysisLabel: 'TERMINAL',
     items: [
-      { key: 'hub', label: 'Ticker Hub & Search', modes: ['analysis'], analysisPrimary: true },
-      { key: 'watchlist', label: 'Watchlist', modes: ['analysis'] },
-      { key: 'dash', label: 'Dashboard', modes: ['company', 'analysis'] },
+      { key: 'dash', label: 'Chart Terminal', modes: ['analysis'], analysisPrimary: true },
+      { key: 'dash', label: 'Dashboard', modes: ['company'] },
       { key: 'up', label: 'Upload Reports', modes: ['company'] },
       { key: 'filings', label: 'Filings Library', modes: ['company', 'analysis'] },
     ],
@@ -71,7 +70,7 @@ export const NAV_SECTIONS: NavSectionDef[] = [
       { key: 'shareholding', label: 'Shareholding', modes: ['analysis'] },
       { key: 'concall', label: 'Earnings & Concall Notes', modes: ['analysis'] },
       { key: 'fc', label: 'Forecast', modes: ['company', 'analysis'] },
-      { key: 'val', label: 'Valuation & DCF', modes: ['analysis'] },
+      { key: 'val', label: 'Valuation & DCF', modes: ['company', 'analysis'] },
       { key: 'cmp', label: 'Peer Compare', modes: ['analysis'] },
     ],
   },
@@ -119,7 +118,7 @@ export function isViewAllowedInMode(key: NavKey, mode: AppMode): boolean {
 }
 
 export function getDefaultViewForMode(mode: AppMode): NavKey {
-  return mode === 'company' ? 'dash' : 'hub';
+  return mode === 'company' ? 'dash' : 'dash';
 }
 
 export function getSectionForNavKey(key: NavKey): SectionKey {
@@ -138,6 +137,7 @@ export interface UserSettings {
   usdInrRate: number;
   fiscalCalendar: 'apr-mar' | 'jan-dec';
   defaultMode: AppMode;
+  density: 'comfortable' | 'compact';
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -145,4 +145,5 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   usdInrRate: 86,
   fiscalCalendar: 'apr-mar',
   defaultMode: 'company',
+  density: 'comfortable',
 };

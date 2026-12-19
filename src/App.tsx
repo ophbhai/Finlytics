@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, Keyboard, Search, ShieldAlert, Upload } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, Keyboard, Rows3, Search, ShieldAlert, Upload } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   SCENARIO_LABELS,
@@ -10,6 +10,12 @@ import {
   getSeries,
 } from './finance/engine.ts';
 import { DEMO_COMPANIES } from './finance/demoData.ts';
+import {
+  FLAGSHIP_COMPANIES,
+  FLAGSHIP_DEFAULT_WATCHLIST_IDS,
+  isDummyDemoCompany,
+} from './data/flagshipMarkets.ts';
+import { useMarketEngine } from './utils/marketEngine.ts';
 import {
   POWER_BI_DAX_GUIDE,
   buildCsvSummary,
@@ -58,9 +64,15 @@ import { OutlookView } from './components/OutlookView.tsx';
 import { ThemeSliderToggle } from './components/ThemeSliderToggle.tsx';
 import { ToastStack, type ToastItem, type ToastTone } from './components/ToastStack.tsx';
 import { GlobalCommandPalette } from './components/GlobalCommandPalette.tsx';
+import { MarketsHome } from './components/MarketsHome.tsx';
+import { TradingViewTerminal } from './components/TradingViewTerminal.tsx';
 import { ExportStudioModal } from './components/ExportStudioModal.tsx';
+import { ExecutiveTearSheetModal } from './components/ExecutiveTearSheetModal.tsx';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal.tsx';
 import { WalkthroughTour, TOUR_STORAGE_KEY } from './components/WalkthroughTour.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { fetchWithResilience, formatApiErrorMessage } from './lib/apiClient.ts';
+import { safeReadJson, safeReadStorage, safeRemoveStorage, safeWriteJson, safeWriteStorage } from './lib/safeStorage.ts';
 import type { PaletteItem } from './components/commandPaletteHelpers.ts';
 import type { DealRoomConfig } from './components/TeamDealRoomModal.tsx';
 import {
@@ -103,35 +115,36 @@ const LS_THEME_KEY = 'finlytics_theme_v1';
 const LS_COMPANY_ACTIVE_KEY = 'finlytics_company_mode_active_v1';
 const LS_ANALYST_ACTIVE_KEY = 'finlytics_analyst_mode_active_v1';
 const LS_SIDEBAR_COLLAPSED_KEY = 'finlytics_sidebar_collapsed_v1';
+const LS_SCENARIO_KEY = 'finlytics_scenario_v1';
 const LS_DEAL_ROOM_KEY = 'finlytics_deal_room_v1';
 const SS_NOTICE_DISMISSED_KEY = 'finlytics_notice_dismissed_v1';
 
 function readInitialTheme(): 'dark' | 'light' {
-  if (typeof window === 'undefined') return 'dark';
-  const saved = window.localStorage.getItem(LS_THEME_KEY);
+  const saved = safeReadStorage(LS_THEME_KEY);
   return saved === 'light' ? 'light' : 'dark';
 }
 
 function readInitialSidebarCollapsed(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.localStorage.getItem(LS_SIDEBAR_COLLAPSED_KEY) === '1';
+  return safeReadStorage(LS_SIDEBAR_COLLAPSED_KEY) === '1';
 }
 
 function readInitialPlan(): PlanTier {
-  if (typeof window === 'undefined') return 'pro';
-  const saved = window.localStorage.getItem(LS_PLAN_KEY);
+  const saved = safeReadStorage(LS_PLAN_KEY);
   return saved === 'trial' || saved === 'pro' || saved === 'team' ? saved : 'pro';
 }
 
+function readInitialScenario(): ScenarioKey | null {
+  const saved = safeReadStorage(LS_SCENARIO_KEY);
+  return saved === 'bear' || saved === 'base' || saved === 'bull' ? saved : null;
+}
+
 function readInitialCompanyModeActiveId(): string | null {
-  if (typeof window === 'undefined') return null;
-  const saved = window.localStorage.getItem(LS_COMPANY_ACTIVE_KEY);
+  const saved = safeReadStorage(LS_COMPANY_ACTIVE_KEY);
   return saved && saved.trim() ? saved : null;
 }
 
 function readInitialAnalystModeActiveId(): string {
-  if (typeof window === 'undefined') return DEMO_COMPANIES[0].id;
-  const saved = window.localStorage.getItem(LS_ANALYST_ACTIVE_KEY);
+  const saved = safeReadStorage(LS_ANALYST_ACTIVE_KEY);
   return saved && saved.trim() ? saved : DEMO_COMPANIES[0].id;
 }
 
@@ -160,38 +173,24 @@ const INITIAL_ANALYST_CHAT: ChatMessage[] = [
 ];
 
 function readInitialSettings(): UserSettings {
-  if (typeof window === 'undefined') return DEFAULT_USER_SETTINGS;
-  try {
-    const raw = window.localStorage.getItem(LS_SETTINGS_KEY);
-    if (!raw) return DEFAULT_USER_SETTINGS;
-    return { ...DEFAULT_USER_SETTINGS, ...(JSON.parse(raw) as Partial<UserSettings>) };
-  } catch {
-    return DEFAULT_USER_SETTINGS;
-  }
+  const parsed = safeReadJson<Partial<UserSettings>>(LS_SETTINGS_KEY, DEFAULT_USER_SETTINGS);
+  return { ...DEFAULT_USER_SETTINGS, ...parsed };
 }
 
 function readInitialMode(defaultMode: AppMode): AppMode {
-  if (typeof window === 'undefined') return defaultMode;
-  const saved = window.localStorage.getItem(LS_MODE_KEY);
+  const saved = safeReadStorage(LS_MODE_KEY);
   return saved === 'analysis' || saved === 'company' ? saved : defaultMode;
 }
 
 function readInitialExpandedSections(mode: AppMode): Record<SectionKey, boolean> {
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(LS_SECTIONS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<Record<SectionKey, boolean>>;
-        return {
-          workspace: parsed.workspace ?? mode === 'company',
-          analysis: parsed.analysis ?? mode === 'analysis',
-          intelligence: parsed.intelligence ?? mode === 'analysis',
-          system: parsed.system ?? false,
-        };
-      }
-    } catch {
-      // fall through to mode defaults
-    }
+  const parsed = safeReadJson<Partial<Record<SectionKey, boolean>> | null>(LS_SECTIONS_KEY, null);
+  if (parsed) {
+    return {
+      workspace: parsed.workspace ?? mode === 'company',
+      analysis: parsed.analysis ?? mode === 'analysis',
+      intelligence: parsed.intelligence ?? mode === 'analysis',
+      system: parsed.system ?? false,
+    };
   }
   return {
     workspace: mode === 'company',
@@ -202,15 +201,8 @@ function readInitialExpandedSections(mode: AppMode): Record<SectionKey, boolean>
 }
 
 function readInitialWatchlist(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(LS_WATCHLIST_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+  const parsed = safeReadJson<unknown>(LS_WATCHLIST_KEY, []);
+  return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
 }
 
 export default function App() {
@@ -249,6 +241,11 @@ export default function App() {
   const [analystModeActiveId, setAnalystModeActiveId] = useState<string>(() =>
     readInitialAnalystModeActiveId(),
   );
+  const [marketStage, setMarketStage] = useState<'markets' | 'chart'>('markets');
+  const [mode2WatchlistIds, setMode2WatchlistIds] = useState<string[]>(() => {
+    const saved = safeReadJson<string[]>('finlytics_mode2_watchlist_v2', FLAGSHIP_DEFAULT_WATCHLIST_IDS);
+    return Array.isArray(saved) && saved.length > 0 ? saved : FLAGSHIP_DEFAULT_WATCHLIST_IDS;
+  });
   const [editedMap, setEditedMap] = useState<Record<string, Set<string>>>({});
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [comments, setComments] = useState<
@@ -272,6 +269,7 @@ export default function App() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [exportStudioOpen, setExportStudioOpen] = useState(false);
+  const [tearSheetOpen, setTearSheetOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
@@ -279,6 +277,53 @@ export default function App() {
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const gChordRef = useRef<boolean>(false);
   const gChordTimerRef = useRef<number | null>(null);
+  const resetNoticeTimerRef = useRef<number | null>(null);
+  const scrollTargetTimerRef = useRef<number | null>(null);
+
+  const [copilotWidth, setCopilotWidth] = useState<number>(() => {
+    const saved = Number(safeReadStorage('finlytics_copilot_width_v1') ?? '396');
+    return Number.isFinite(saved) && saved >= 340 && saved <= 640 ? saved : 396;
+  });
+  const [resizingCopilot, setResizingCopilot] = useState(false);
+  const [isXlViewport, setIsXlViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const onChange = (e: MediaQueryListEvent) => setIsXlViewport(e.matches);
+    setIsXlViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!resizingCopilot) return;
+    const onMove = (e: PointerEvent) => {
+      const next = Math.max(340, Math.min(640, window.innerWidth - e.clientX));
+      setCopilotWidth(next);
+    };
+    const onUp = () => {
+      setResizingCopilot(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+  }, [resizingCopilot]);
+
+  useEffect(() => {
+    safeWriteStorage('finlytics_copilot_width_v1', String(Math.round(copilotWidth)));
+  }, [copilotWidth]);
 
   const [companyChatMessages, setCompanyChatMessages] = useState<ChatMessage[]>(INITIAL_COMPANY_CHAT);
   const [analystChatMessages, setAnalystChatMessages] = useState<ChatMessage[]>(INITIAL_ANALYST_CHAT);
@@ -311,6 +356,7 @@ export default function App() {
       description?: string,
       actionLabel?: string,
       onAction?: () => void,
+      durationMs = 3500,
     ) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => {
@@ -320,7 +366,7 @@ export default function App() {
       const timer = window.setTimeout(() => {
         toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3500);
+      }, durationMs);
       toastTimersRef.current.set(id, timer);
     },
     [],
@@ -364,12 +410,26 @@ export default function App() {
     };
   }, []);
 
+  const mode2Companies = useMemo<CompanyProfile[]>(() => {
+    const realLoaded = companies.filter(
+      (c) => !isDummyDemoCompany(c) && !FLAGSHIP_COMPANIES.some((f) => f.id === c.id),
+    );
+    return [...FLAGSHIP_COMPANIES, ...realLoaded];
+  }, [companies]);
+
+  const activeMode2Entity =
+    mode2Companies.find((c) => c.id === analystModeActiveId) ?? FLAGSHIP_COMPANIES[0];
+
+  const marketEngine = useMarketEngine(entered && mode === 'analysis', 2000);
+
   const privateCompanies = companies.filter(isPrivateStudioCompany);
   const activeCompanyModeEntity = companyModeActiveId
     ? privateCompanies.find((c) => c.id === companyModeActiveId) ?? null
     : null;
   const activeAnalystEntity =
-    companies.find((c) => c.id === analystModeActiveId) ?? companies[0];
+    mode === 'analysis'
+      ? activeMode2Entity
+      : companies.find((c) => c.id === analystModeActiveId) ?? companies[0];
 
   const activeCompany: CompanyProfile =
     mode === 'company' ? activeCompanyModeEntity ?? companies[0] : activeAnalystEntity;
@@ -395,18 +455,30 @@ export default function App() {
   const activeBriefError = briefErrorMap[activeBriefKey] ?? null;
   const activeBriefDismissed = Boolean(dismissedBriefKeys[activeBriefKey]);
 
-  // Global pointer spotlight coordinates on all .btn elements
+  // Global pointer spotlight coordinates on all .btn elements (rAF-throttled to avoid layout thrashing)
   useEffect(() => {
+    let rafId: number | null = null;
+    let lastEvent: PointerEvent | null = null;
     const onPointerMove = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      const btn = target?.closest?.('.btn') as HTMLElement | null;
-      if (!btn) return;
-      const rect = btn.getBoundingClientRect();
-      btn.style.setProperty('--x', `${e.clientX - rect.left}px`);
-      btn.style.setProperty('--y', `${e.clientY - rect.top}px`);
+      lastEvent = e;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const ev = lastEvent;
+        if (!ev) return;
+        const target = ev.target as HTMLElement | null;
+        const btn = target?.closest?.('.btn') as HTMLElement | null;
+        if (!btn) return;
+        const rect = btn.getBoundingClientRect();
+        btn.style.setProperty('--x', `${ev.clientX - rect.left}px`);
+        btn.style.setProperty('--y', `${ev.clientY - rect.top}px`);
+      });
     };
-    document.addEventListener('pointermove', onPointerMove);
-    return () => document.removeEventListener('pointermove', onPointerMove);
+    document.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      document.removeEventListener('pointermove', onPointerMove);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   // Sync URL hash
@@ -439,44 +511,36 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Persist mode, expanded accordion sections, watchlist, and settings
+  // Persist mode, expanded accordion sections, watchlist, settings, and density
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_MODE_KEY, mode);
-  }, [mode]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_SECTIONS_KEY, JSON.stringify(expandedSections));
+    safeWriteJson(LS_SECTIONS_KEY, expandedSections);
   }, [expandedSections]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_WATCHLIST_KEY, JSON.stringify(watchlistIds));
+    safeWriteJson(LS_WATCHLIST_KEY, watchlistIds);
   }, [watchlistIds]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(userSettings));
+    safeWriteJson(LS_SETTINGS_KEY, userSettings);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.density = userSettings.density ?? 'comfortable';
+    }
   }, [userSettings]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_PLAN_KEY, selectedPlan);
+    safeWriteStorage(LS_PLAN_KEY, selectedPlan);
   }, [selectedPlan]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
     if (companyModeActiveId) {
-      window.localStorage.setItem(LS_COMPANY_ACTIVE_KEY, companyModeActiveId);
+      safeWriteStorage(LS_COMPANY_ACTIVE_KEY, companyModeActiveId);
     } else {
-      window.localStorage.removeItem(LS_COMPANY_ACTIVE_KEY);
+      safeRemoveStorage(LS_COMPANY_ACTIVE_KEY);
     }
   }, [companyModeActiveId]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_ANALYST_ACTIVE_KEY, analystModeActiveId);
+    safeWriteStorage(LS_ANALYST_ACTIVE_KEY, analystModeActiveId);
   }, [analystModeActiveId]);
 
   // Sync theme and operating mode CSS variables + classes across document
@@ -486,19 +550,38 @@ export default function App() {
     root.dataset.theme = theme;
     root.classList.toggle('dark', theme === 'dark');
     root.classList.toggle('light', theme === 'light');
-    window.localStorage.setItem(LS_THEME_KEY, theme);
+    safeWriteStorage(LS_THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(LS_SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0');
+    safeWriteStorage(LS_SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0');
   }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.dataset.mode = mode;
-    window.localStorage.setItem(LS_MODE_KEY, mode);
+    safeWriteStorage(LS_MODE_KEY, mode);
   }, [mode]);
+
+  // Restore saved active scenario preset on initial mount
+  useEffect(() => {
+    const savedScenario = readInitialScenario();
+    if (!savedScenario) return;
+    setCompanies((prev) =>
+      prev.map((c) => ({
+        ...c,
+        assumptions: { ...c.assumptions, ...SCENARIO_PRESETS[savedScenario], sc: savedScenario },
+      })),
+    );
+  }, []);
+
+  // Clean up transient timers on unmount
+  useEffect(() => {
+    return () => {
+      if (resetNoticeTimerRef.current !== null) window.clearTimeout(resetNoticeTimerRef.current);
+      if (scrollTargetTimerRef.current !== null) window.clearTimeout(scrollTargetTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -553,7 +636,11 @@ export default function App() {
       intelligence: true,
       system: false,
     });
-    if (!isViewAllowedInMode(activeView, nextMode)) {
+    if (nextMode === 'analysis') {
+      // Switching Mode 1 -> Mode 2 ALWAYS opens Stage 1: Markets Home
+      setMarketStage('markets');
+      navigateToView('dash');
+    } else if (!isViewAllowedInMode(activeView, nextMode)) {
       navigateToView(getDefaultViewForMode(nextMode));
     }
     const label =
@@ -567,12 +654,35 @@ export default function App() {
       nextMode === 'company'
         ? 'Isolated private reporting workspace'
         : 'Public markets, DCF & Gemini analyst',
+      undefined,
+      undefined,
+      2000,
     );
   }, [activeView, navigateToView, pushToast, showWorkspaceNotice]);
 
   const handleToggleSection = (section: SectionKey) => {
     setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }));
   };
+
+  const handleToggleMode2Watchlist = useCallback((id: string) => {
+    const target = mode2Companies.find((c) => c.id === id);
+    setMode2WatchlistIds((prev) => {
+      const removing = prev.includes(id);
+      const next = removing ? prev.filter((x) => x !== id) : [id, ...prev];
+      safeWriteJson('finlytics_mode2_watchlist_v2', next);
+      if (target) {
+        pushToast(
+          removing ? 'info' : 'success',
+          removing ? `Removed ${target.ticker} from Watchlist` : `Pinned ${target.ticker} to Watchlist`,
+          undefined,
+          undefined,
+          undefined,
+          2000,
+        );
+      }
+      return next;
+    });
+  }, [mode2Companies, pushToast]);
 
   const handleToggleWatchlist = (id: string) => {
     const target = companies.find((c) => c.id === id);
@@ -660,7 +770,11 @@ export default function App() {
     );
     setEditedMap((prev) => ({ ...prev, [activeCompany.id]: new Set<string>() }));
     setResetNotice(`Restored original ${activeCompany.ticker} filing figures`);
-    window.setTimeout(() => setResetNotice(null), 2200);
+    if (resetNoticeTimerRef.current !== null) window.clearTimeout(resetNoticeTimerRef.current);
+    resetNoticeTimerRef.current = window.setTimeout(() => {
+      setResetNotice(null);
+      resetNoticeTimerRef.current = null;
+    }, 2200);
 
     if (fbUser && activeCompany.dbId) {
       authFetch(`/api/companies/${activeCompany.dbId}/reset`, { method: 'POST' }).catch((err) =>
@@ -690,6 +804,7 @@ export default function App() {
   };
 
   const handleSelectScenario = useCallback((sc: ScenarioKey) => {
+    safeWriteStorage(LS_SCENARIO_KEY, sc);
     handleUpdateAssumptions({ ...SCENARIO_PRESETS[sc], sc });
     pushToast(
       'info',
@@ -757,15 +872,19 @@ export default function App() {
       try {
         const authHeaders = await optionalAuthHeaders();
         const context = buildCompanyContextPayload(target);
-        const resp = await fetch('/api/copilot/brief', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({
-            companyName: target.name,
-            ticker: target.ticker,
-            context,
-          }),
-        });
+        const resp = await fetchWithResilience(
+          '/api/copilot/brief',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              companyName: target.name,
+              ticker: target.ticker,
+              context,
+            }),
+          },
+          { timeoutMs: 35000, retries: 1 },
+        );
         const json = await resp.json();
         if (!resp.ok || !json.brief) {
           throw new Error(json.error || `Brief failed (${resp.status})`);
@@ -787,7 +906,7 @@ export default function App() {
         }
         return brief;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Network error';
+        const msg = formatApiErrorMessage(err, 'Network error contacting Gemini.');
         setBriefErrorMap((prev) => ({ ...prev, [cacheKey]: msg }));
         return null;
       } finally {
@@ -1025,9 +1144,11 @@ export default function App() {
     }, 750);
 
     setScrollTargetMessageId(null);
-    window.setTimeout(() => {
+    if (scrollTargetTimerRef.current !== null) window.clearTimeout(scrollTargetTimerRef.current);
+    scrollTargetTimerRef.current = window.setTimeout(() => {
       setScrollTargetMessageId(targetId);
       copilotInputRef.current?.focus();
+      scrollTargetTimerRef.current = null;
     }, 80);
   };
 
@@ -1050,11 +1171,15 @@ export default function App() {
 
       try {
         const authHeaders = await optionalAuthHeaders();
-        const resp = await fetch('/api/copilot/cfo', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
-          body: JSON.stringify({ command: question, company: activeCompanyModeEntity }),
-        });
+        const resp = await fetchWithResilience(
+          '/api/copilot/cfo',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({ command: question, company: activeCompanyModeEntity }),
+          },
+          { timeoutMs: 35000, retries: 1 },
+        );
         const json = await resp.json();
         if (!resp.ok) throw new Error(json.error || `CFO request failed (${resp.status})`);
         setCompanyChatMessages((prev) =>
@@ -1073,7 +1198,7 @@ export default function App() {
           ),
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Network error contacting CFO Assistant.';
+        const msg = formatApiErrorMessage(err, 'Network error contacting CFO Assistant.');
         setCompanyChatMessages((prev) =>
           prev.map((m) => (m.id === pendingId ? { ...m, text: msg } : m)),
         );
@@ -1100,20 +1225,27 @@ export default function App() {
       const authHeaders = await optionalAuthHeaders();
       const context = buildCompanyContextPayload(targetCompany);
 
-      const resp = await fetch('/api/copilot/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          question,
-          companyName: targetCompany.name,
-          inputs: targetCompany.inputs,
-          sourcePages: targetCompany.sourcePages,
-          assumptions: targetCompany.assumptions,
-          context,
-          targetTickerHint: targetTickerHint ?? targetCompany.ticker,
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/copilot/ask',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            question,
+            companyName: targetCompany.name,
+            inputs: targetCompany.inputs,
+            sourcePages: targetCompany.sourcePages,
+            assumptions: targetCompany.assumptions,
+            context,
+            targetTickerHint: targetTickerHint ?? targetCompany.ticker,
+          }),
+        },
+        { timeoutMs: 35000, retries: 1 },
+      );
       const json = await resp.json();
+      if (!resp.ok) {
+        throw new Error(json.error || `Gemini request failed (${resp.status})`);
+      }
       setAnalystChatMessages((prev) =>
         prev.map((m) =>
           m.id === pendingId
@@ -1121,10 +1253,11 @@ export default function App() {
             : m,
         ),
       );
-    } catch {
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, 'Network error contacting Gemini.');
       setAnalystChatMessages((prev) =>
         prev.map((m) =>
-          m.id === pendingId ? { ...m, text: 'Network error contacting Gemini.' } : m,
+          m.id === pendingId ? { ...m, text: msg } : m,
         ),
       );
     } finally {
@@ -1218,41 +1351,22 @@ export default function App() {
         return;
       }
 
-      if (gChordRef.current) {
-        gChordRef.current = false;
-        if (gChordTimerRef.current !== null) {
-          window.clearTimeout(gChordTimerRef.current);
-          gChordTimerRef.current = null;
-        }
-        if (lower === 'd') {
-          e.preventDefault();
-          navigateToView('dash');
-          return;
-        }
-        if (lower === 's') {
-          e.preventDefault();
-          navigateToView('st');
-          return;
-        }
-        if (lower === 'v') {
-          e.preventDefault();
-          navigateToView('val');
-          return;
-        }
+      const isTvMode2 =
+        mode === 'analysis' &&
+        (activeView === 'dash' || activeView === 'hub' || activeView === 'watchlist');
+      if (isTvMode2) {
+        return;
       }
 
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (lower === 'g') {
-          gChordRef.current = true;
-          gChordTimerRef.current = window.setTimeout(() => {
-            gChordRef.current = false;
-            gChordTimerRef.current = null;
-          }, 1500);
-          return;
-        }
-        if (lower === 'j') {
+        if (lower === 'g' || lower === 'j') {
           e.preventDefault();
           setCopilotOpen((v) => !v);
+          return;
+        }
+        if (lower === 'm') {
+          e.preventDefault();
+          handleChangeMode(mode === 'company' ? 'analysis' : 'company');
           return;
         }
         if (hasModeCompany && (e.key === '1' || e.key === '2' || e.key === '3')) {
@@ -1265,7 +1379,17 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [entered, commandPaletteOpen, exportStudioOpen, reportModalOpen, hasModeCompany, navigateToView, handleSelectScenario]);
+  }, [
+    entered,
+    commandPaletteOpen,
+    exportStudioOpen,
+    reportModalOpen,
+    hasModeCompany,
+    mode,
+    activeView,
+    handleChangeMode,
+    handleSelectScenario,
+  ]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
@@ -1413,18 +1537,20 @@ export default function App() {
     setEntered(true);
     handleChangeMode(nextMode);
     if (nextMode === 'analysis') {
-      navigateToView('hub');
+      navigateToView('dash');
       if (initialTicker) {
         const cleanTicker = initialTicker.trim().toUpperCase();
-        const existing = companies.find(
+        const existing = mode2Companies.find(
           (c) => c.ticker.toUpperCase() === cleanTicker || c.ticker.toUpperCase() === cleanTicker.replace('.NS', ''),
         );
         if (existing) {
           setAnalystModeActiveId(existing.id);
+          setMarketStage('chart');
+        } else {
+          setMarketStage('markets');
         }
-        showWorkspaceNotice(
-          `Mode 2 · Analyst Forecast active — search or load ${cleanTicker} in the Ticker Hub below.`,
-        );
+      } else {
+        setMarketStage('markets');
       }
     } else {
       navigateToView('dash');
@@ -1461,6 +1587,144 @@ export default function App() {
     );
   }
 
+  if (mode === 'analysis' && (activeView === 'dash' || activeView === 'hub' || activeView === 'watchlist')) {
+    if (marketStage === 'markets') {
+      return (
+        <>
+          <MarketsHome
+            quotes={marketEngine.quotes}
+            flashIds={marketEngine.flashIds}
+            clock={marketEngine.clock}
+            marketStatus={marketEngine.marketStatus}
+            paused={marketEngine.paused}
+            onTogglePaused={marketEngine.togglePaused}
+            theme={theme}
+            onToggleTheme={() =>
+              setTheme((prev) => {
+                const next = prev === 'dark' ? 'light' : 'dark';
+                pushToast('info', `Switched to ${next === 'dark' ? 'Dark' : 'Light'} mode`, undefined, undefined, undefined, 2000);
+                return next;
+              })
+            }
+            watchlistIds={mode2WatchlistIds}
+            onToggleWatchlist={handleToggleMode2Watchlist}
+            onOpenSuperchart={(id) => {
+              setAnalystModeActiveId(id);
+              setMarketStage('chart');
+              const selected = mode2Companies.find((c) => c.id === id);
+              if (selected) {
+                const key = buildBriefCacheKey(selected.ticker, selected.assumptions.sc);
+                if (!briefCache[key]) {
+                  autoBriefTriggeredRef.current.add(key);
+                  void fetchInvestmentBrief(selected);
+                }
+              }
+            }}
+            onChangeMode={handleChangeMode}
+            chatMessages={analystChatMessages}
+            chatBusy={chatBusy}
+            onAskGemini={handleAskCopilot}
+            onExitToLanding={() => setEntered(false)}
+          />
+          <ToastStack toasts={toasts} onDismiss={dismissToast} position="top-center" />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <TradingViewTerminal
+          company={activeMode2Entity}
+          companies={mode2Companies}
+          watchlistIds={mode2WatchlistIds}
+          theme={theme}
+          onBackToMarkets={() => setMarketStage('markets')}
+          liveQuotes={marketEngine.quotes}
+          liveFlashIds={marketEngine.flashIds}
+          onToggleTheme={() =>
+            setTheme((prev) => {
+              const next = prev === 'dark' ? 'light' : 'dark';
+              pushToast('info', `Switched to ${next === 'dark' ? 'Dark' : 'Light'} mode`, undefined, undefined, undefined, 2000);
+              return next;
+            })
+          }
+          onChangeMode={handleChangeMode}
+          onSelectCompany={(id) => {
+            setAnalystModeActiveId(id);
+            const selected = mode2Companies.find((c) => c.id === id);
+            if (selected) {
+              const key = buildBriefCacheKey(selected.ticker, selected.assumptions.sc);
+              if (!briefCache[key]) {
+                autoBriefTriggeredRef.current.add(key);
+                void fetchInvestmentBrief(selected);
+              }
+            }
+          }}
+          onToggleWatchlist={handleToggleMode2Watchlist}
+          onUpdateAssumptions={handleUpdateAssumptions}
+          onNavigateView={navigateToView}
+          onOpenResearchMemo={() => setReportModalOpen(true)}
+          onExitToLanding={() => setEntered(false)}
+          searchModalOpen={commandPaletteOpen}
+          onSetSearchModalOpen={setCommandPaletteOpen}
+          copilotOpen={copilotOpen}
+          onToggleCopilot={(next) => setCopilotOpen((v) => (typeof next === 'boolean' ? next : !v))}
+          copilotWidth={copilotWidth}
+          onStartResizeCopilot={() => setResizingCopilot(true)}
+          onResetCopilotWidth={() => setCopilotWidth(396)}
+          chatMessages={analystChatMessages}
+          chatBusy={chatBusy}
+          onAskCopilot={handleAskCopilot}
+          copilotInputRef={copilotInputRef}
+          geminiPulse={geminiPulse}
+          scrollTargetMessageId={scrollTargetMessageId}
+          investmentBrief={activeBrief}
+          briefLoading={activeBriefLoading}
+          briefError={activeBriefError}
+          briefDismissed={activeBriefDismissed}
+          onRefreshBrief={() => {
+            setDismissedBriefKeys((prev) => ({ ...prev, [activeBriefKey]: false }));
+            autoBriefTriggeredRef.current.add(activeBriefKey);
+            void fetchInvestmentBrief(activeMode2Entity, true);
+          }}
+          onDismissBrief={() => {
+            setDismissedBriefKeys((prev) => ({ ...prev, [activeBriefKey]: true }));
+          }}
+          onShowBrief={() => {
+            setDismissedBriefKeys((prev) => ({ ...prev, [activeBriefKey]: false }));
+          }}
+          onContinueAnalysis={handleContinueAnalysisInGemini}
+        />
+
+        <ResearchReportModal
+          open={reportModalOpen}
+          company={activeAnalystEntity}
+          allCompanies={companies}
+          mode="analysis"
+          investmentBrief={activeBrief}
+          onClose={() => setReportModalOpen(false)}
+          onDownloadPdf={() => handleExport('pdf')}
+        />
+
+        <ExportStudioModal
+          open={exportStudioOpen}
+          company={activeAnalystEntity}
+          onClose={() => setExportStudioOpen(false)}
+          onExport={handleExport}
+          onPreviewPdf={() => setReportModalOpen(true)}
+        />
+
+        <KeyboardShortcutsModal
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          onStartTour={startTour}
+        />
+
+        <ToastStack toasts={toasts} onDismiss={dismissToast} position="top-center" />
+      </>
+    );
+  }
+
   return (
     <div
       data-mode={mode}
@@ -1473,7 +1737,13 @@ export default function App() {
             ? 'grid-cols-1 md:grid-cols-[64px_1fr]'
             : 'grid-cols-1 md:grid-cols-[256px_1fr]'
       }`}
-      style={{ color: 'var(--text-primary)' }}
+      style={{
+        color: 'var(--text-primary)',
+        gridTemplateColumns:
+          isXlViewport && copilotOpen
+            ? `${sidebarCollapsed ? 64 : 256}px minmax(0, 1fr) ${copilotWidth}px`
+            : undefined,
+      }}
     >
       {/* Crisp 56px Sticky Glassmorphic Header */}
       <header
@@ -1530,8 +1800,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleChangeMode(mode === 'company' ? 'analysis' : 'company')}
-            title="Click to switch operating mode"
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors duration-200"
+            title="Switch operating mode (M)"
+            className="btn-tactile hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors duration-200"
             style={{
               background: 'var(--mode-accent-soft)',
               borderColor: 'var(--mode-accent-border)',
@@ -1544,6 +1814,9 @@ export default function App() {
               aria-hidden="true"
             />
             {mode === 'company' ? 'Company Studio' : 'Analyst Forecast'}
+            <kbd className="hidden lg:inline-flex items-center justify-center rounded border border-current/25 px-1 text-[9px] font-mono leading-tight opacity-70">
+              M
+            </kbd>
           </button>
 
           {mode === 'analysis' && (
@@ -1563,7 +1836,7 @@ export default function App() {
                   <option
                     key={c.id}
                     value={c.id}
-                    style={{ background: theme === 'light' ? '#ffffff' : '#151922', color: theme === 'light' ? '#0f172a' : '#f1f5f9' }}
+                    style={{ background: theme === 'light' ? '#ffffff' : '#111114', color: theme === 'light' ? '#0f172a' : '#f1f5f9' }}
                   >
                     {c.ticker} · {c.name}
                   </option>
@@ -1733,13 +2006,15 @@ export default function App() {
 
           <button
             type="button"
-            className="btn text-xs h-[30px] px-2"
+            className="btn btn-tactile text-xs h-[30px] px-2 gap-1.5"
             onClick={() => setCommandPaletteOpen(true)}
-            title="Open Global Command Palette (Ctrl+K)"
+            title="Open Global Command Palette (⌘K / Ctrl+K)"
             aria-label="Open Global Command Palette"
           >
             <Search className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden 2xl:inline num text-[10.5px] opacity-75">⌘K</span>
+            <kbd className="hidden xl:inline-flex items-center rounded border border-white/15 px-1 py-0.2 text-[9.5px] font-mono text-[var(--text-muted)]">
+              ⌘K
+            </kbd>
           </button>
 
           <button
@@ -1750,6 +2025,27 @@ export default function App() {
             aria-label="Open keyboard shortcuts"
           >
             <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`btn text-[11px] h-[30px] px-2 hidden lg:inline-flex items-center gap-1 ${
+              (userSettings.density ?? 'comfortable') === 'compact' ? 'act' : ''
+            }`}
+            onClick={() =>
+              setUserSettings((prev) => {
+                const next = (prev.density ?? 'comfortable') === 'compact' ? 'comfortable' : 'compact';
+                pushToast('info', `Table density: ${next === 'compact' ? 'Compact' : 'Comfortable'}`);
+                return { ...prev, density: next };
+              })
+            }
+            title="Toggle Table Density (Comfortable / Compact)"
+            aria-label="Toggle table density"
+          >
+            <Rows3 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden 2xl:inline">
+              {(userSettings.density ?? 'comfortable') === 'compact' ? 'Compact' : 'Comfy'}
+            </span>
           </button>
 
           <ThemeSliderToggle
@@ -1765,8 +2061,9 @@ export default function App() {
 
           <button
             type="button"
-            className={`btn btn-gemini-pulse text-xs h-[30px] px-2.5 ${copilotOpen ? 'act' : ''}`}
+            className={`btn btn-tactile btn-gemini-pulse text-xs h-[30px] px-2.5 gap-1.5 ${copilotOpen ? 'act' : ''}`}
             onClick={() => setCopilotOpen((v) => !v)}
+            title={mode === 'company' ? 'Toggle CFO Assistant (G)' : 'Toggle Gemini (G)'}
             aria-label={mode === 'company' ? 'Toggle CFO Assistant panel' : 'Toggle Gemini panel'}
           >
             <span
@@ -1778,7 +2075,21 @@ export default function App() {
               aria-hidden="true"
             />
             {mode === 'company' ? 'CFO AI' : 'Gemini'}
+            <kbd className="hidden xl:inline-flex items-center justify-center rounded border border-white/15 px-1 text-[9.5px] font-mono text-[var(--text-muted)] leading-tight">
+              G
+            </kbd>
           </button>
+
+          {mode === 'company' && (
+            <button
+              type="button"
+              onClick={() => setTearSheetOpen(true)}
+              className="btn btn-tactile hidden md:inline-flex items-center gap-1.5 text-xs h-[30px] px-2.5 border border-[#6366F1]/40 bg-[#6366F1]/14 hover:bg-[#6366F1]/24 text-[#a5b4fc]"
+              title="Open 1-page printable CFO Boardroom Tear-Sheet"
+            >
+              Export Boardroom Tear-Sheet
+            </button>
+          )}
 
           <button
             type="button"
@@ -1828,6 +2139,7 @@ export default function App() {
         className="overflow-auto px-4 pt-4 pb-12 min-w-0"
         onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 8)}
       >
+        <ErrorBoundary moduleName="Workspace View" resetKey={`${mode}:${activeView}:${activeCompany.id}`}>
         {workspaceNotice && !noticeDismissed && (
           <div
             className="panel pb mb-3 flex items-center justify-between gap-2"
@@ -1948,12 +2260,13 @@ export default function App() {
             onContinueAnalysis={handleContinueAnalysisInGemini}
             onAskCopilot={handleAskCopilot}
             onOpenForensics={() => navigateToView('ratios')}
+            onOpenResearchMemo={() => setReportModalOpen(true)}
           />
         )}
         {activeView === 'up' && (
           <div className="space-y-3">
             {mode === 'analysis' && (
-              <div className="panel pb flex flex-wrap items-center justify-between gap-2 border-[#334155] bg-[#0e1422]">
+              <div className="panel pb flex flex-wrap items-center justify-between gap-2 border-white/[0.12] bg-[#111114]">
                 <span className="text-xs text-[#cbd5e1]">
                   You are currently browsing in Analysis Mode (Mode 2). Switch to Workspace (Company Mode) to manage private company filings and internal drafts.
                 </span>
@@ -2020,7 +2333,7 @@ export default function App() {
           />
         )}
         {activeView === 'ratios' && (
-          <RatiosKpiView company={activeCompany} onAskCopilot={handleAskCopilot} />
+          <RatiosKpiView company={activeCompany} mode={mode} onAskCopilot={handleAskCopilot} />
         )}
         {activeView === 'common' && <CommonSizeView company={activeCompany} />}
         {activeView === 'segments' && (
@@ -2042,6 +2355,11 @@ export default function App() {
             company={activeCompany}
             onUpdateAssumptions={handleUpdateAssumptions}
             onOpenOutlook={mode === 'analysis' ? () => navigateToView('outlook') : undefined}
+            onOpenResearchMemo={() => setReportModalOpen(true)}
+            onAskCopilot={(prompt) => {
+              setCopilotOpen(true);
+              handleAskCopilot(prompt);
+            }}
           />
         )}
         {activeView === 'cmp' && (
@@ -2056,6 +2374,7 @@ export default function App() {
               setActiveCompanyId(id);
               navigateToView('dash');
             }}
+            onAskCopilot={handleAskCopilot}
           />
         )}
 
@@ -2107,27 +2426,48 @@ export default function App() {
             onChangeMode={handleChangeMode}
           />
         )}
+        </ErrorBoundary>
       </main>
 
-      {/* Docked / Responsive Gemini / CFO Drawer */}
+      {/* Docked / Responsive Resizable Gemini / CFO Drawer */}
       {copilotOpen && (
-        <div className="fixed xl:static right-0 top-[56px] bottom-0 w-[min(360px,100%)] xl:w-auto z-20 min-h-0">
-          <CopilotPanel
-            mode={mode}
-            messages={activeChatMessages}
-            onAsk={handleAskCopilot}
-            busy={chatBusy}
-            yearCount={activeCompany.years.length}
-            hasActiveCompany={hasModeCompany}
-            activeCompanyLabel={hasModeCompany ? activeCompany.ticker || activeCompany.name : undefined}
-            onApplyChanges={handleApplyCfoChanges}
-            onDiscardChanges={handleDiscardCfoChanges}
-            onUndoChanges={handleUndoCfoChanges}
-            inputRef={copilotInputRef}
-            highlightPulse={geminiPulse}
-            scrollTargetMessageId={scrollTargetMessageId}
-            onClose={() => setCopilotOpen(false)}
-          />
+        <div className="fixed xl:static right-0 top-[56px] bottom-0 w-[min(396px,100%)] xl:w-auto z-20 min-h-0 flex">
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Gemini panel (double-click to reset)"
+            title="Drag to resize · double-click to reset"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setResizingCopilot(true);
+            }}
+            onDoubleClick={() => setCopilotWidth(396)}
+            className={`hidden xl:flex w-1.5 -ml-0.5 shrink-0 cursor-col-resize items-center justify-center transition-colors group z-30 ${
+              resizingCopilot ? 'bg-[var(--mode-accent)]/60' : 'hover:bg-[var(--mode-accent)]/35'
+            }`}
+          >
+            <span className="h-8 w-0.5 rounded-full bg-[var(--border-strong)] group-hover:bg-[var(--mode-accent)]" />
+          </div>
+          <div className="flex-1 min-w-0 min-h-0 h-full">
+            <ErrorBoundary moduleName={mode === 'company' ? 'CFO Assistant' : 'Gemini Analyst'} resetKey={mode} compact>
+              <CopilotPanel
+                mode={mode}
+                messages={activeChatMessages}
+                onAsk={handleAskCopilot}
+                busy={chatBusy}
+                yearCount={activeCompany.years.length}
+                hasActiveCompany={hasModeCompany}
+                activeCompanyLabel={hasModeCompany ? activeCompany.ticker || activeCompany.name : undefined}
+                onApplyChanges={handleApplyCfoChanges}
+                onDiscardChanges={handleDiscardCfoChanges}
+                onUndoChanges={handleUndoCfoChanges}
+                inputRef={copilotInputRef}
+                highlightPulse={geminiPulse}
+                scrollTargetMessageId={scrollTargetMessageId}
+                onClose={() => setCopilotOpen(false)}
+              />
+            </ErrorBoundary>
+          </div>
         </div>
       )}
 
@@ -2135,6 +2475,8 @@ export default function App() {
         open={reportModalOpen}
         company={activeCompany}
         allCompanies={companies}
+        mode={mode}
+        investmentBrief={mode === 'analysis' ? activeBrief : null}
         onClose={() => setReportModalOpen(false)}
         onDownloadPdf={() => handleExport('pdf')}
       />
@@ -2143,10 +2485,11 @@ export default function App() {
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         items={paletteItems}
+        showExchangeFilters={mode === 'analysis'}
         placeholder={
           mode === 'company'
             ? 'Search private reports, quick actions, or views…'
-            : 'Jump to a ticker, action, or workspace view…'
+            : 'Search symbols, company names, actions, or views…'
         }
       />
 
@@ -2157,6 +2500,15 @@ export default function App() {
         onExport={handleExport}
         onPreviewPdf={() => setReportModalOpen(true)}
       />
+
+      {mode === 'company' && (
+        <ExecutiveTearSheetModal
+          open={tearSheetOpen}
+          company={activeCompany}
+          chatMessages={companyChatMessages}
+          onClose={() => setTearSheetOpen(false)}
+        />
+      )}
 
       <KeyboardShortcutsModal
         open={shortcutsOpen}

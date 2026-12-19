@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { formatPercent, getValue } from '../finance/engine.ts';
 import type { CompanyProfile } from '../finance/types.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
 
 type QuarterKey = 'Q4 FY26' | 'Q3 FY26' | 'Q2 FY26' | 'Q1 FY26';
@@ -156,6 +157,15 @@ export function EarningsConcallView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [openQaIdx, setOpenQaIdx] = useState<number | null>(0);
 
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen]);
+
   const activeAnalysis = useMemo(
     () => customAnalysis[quarter] ?? buildQuarterSynthesis(company, quarter),
     [customAnalysis, company, quarter],
@@ -167,15 +177,19 @@ export function EarningsConcallView({
     setErrorMsg(null);
     try {
       const authHeaders = await optionalAuthHeaders();
-      const resp = await fetch('/api/copilot/concall', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          companyName: company.name,
-          quarter,
-          transcript: transcript.trim(),
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/copilot/concall',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            companyName: company.name,
+            quarter,
+            transcript: transcript.trim(),
+          }),
+        },
+        { timeoutMs: 35000, retries: 1 },
+      );
       const json = (await resp.json()) as { analysis?: ConcallAnalysis; error?: string };
       if (!resp.ok || !json.analysis) {
         throw new Error(json.error || 'Could not analyze transcript');
@@ -184,7 +198,7 @@ export function EarningsConcallView({
       setModalOpen(false);
       setTranscript('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Transcript analysis failed');
+      setErrorMsg(formatApiErrorMessage(err, 'Transcript analysis failed'));
     } finally {
       setAnalyzing(false);
     }
@@ -437,8 +451,12 @@ export function EarningsConcallView({
           role="dialog"
           aria-modal="true"
           aria-label="Paste or upload concall transcript"
+          onClick={() => setModalOpen(false)}
         >
-          <div className="modal-enter w-full max-w-2xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl">
+          <div
+            className="modal-enter w-full max-w-2xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between gap-2 mb-3">
               <div>
                 <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
@@ -480,8 +498,13 @@ export function EarningsConcallView({
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (file) {
-                      const content = await file.text();
-                      setTranscript(content.slice(0, 12000));
+                      try {
+                        const content = await file.text();
+                        setTranscript(content.slice(0, 12000));
+                        setErrorMsg(null);
+                      } catch {
+                        setErrorMsg('Could not read the selected file. Please try a plain .txt file.');
+                      }
                     }
                     e.target.value = '';
                   }}

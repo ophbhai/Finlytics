@@ -17,7 +17,7 @@ export function ExportView({ company, lastStatus, onExport, onPreviewReport, exp
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-3">
-        <div className="panel pb flex flex-col justify-between gap-3 md:col-span-2 border-white/25 bg-[#0d0d13]">
+        <div className="panel pb flex flex-col justify-between gap-3 md:col-span-2 border-white/25 bg-[#0b0b0d]">
           <div>
             <div className="font-semibold text-white">Equity research PDF report (Print-ready)</div>
             <p className="mut mt-1 mb-0">

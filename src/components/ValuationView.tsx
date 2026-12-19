@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { RotateCcw, SlidersHorizontal, Target } from 'lucide-react';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
+import { FileText, RotateCcw, SlidersHorizontal, Target } from 'lucide-react';
 import {
   SCENARIO_PRESETS,
   computeCapmWacc,
@@ -23,14 +24,26 @@ import {
 import { buildFallbackSnapshot } from '../finance/analytics.ts';
 import { solveReverseDcf } from '../finance/forensics.ts';
 import { CHART_PALETTE, FootballFieldChart } from './Charts.tsx';
+import { DcfSensitivityHeatmap } from './DcfSensitivityHeatmap.tsx';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
+import { ScenarioControlBar } from './ScenarioControlBar.tsx';
+import { ValuationFootballField } from './ValuationFootballField.tsx';
 
 interface ValuationViewProps {
   company: CompanyProfile;
   onUpdateAssumptions: (patch: Partial<Assumptions>) => void;
   onOpenOutlook?: () => void;
+  onOpenResearchMemo?: () => void;
+  onAskCopilot?: (prompt: string) => void;
 }
 
-export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: ValuationViewProps) {
+export function ValuationView({
+  company,
+  onUpdateAssumptions,
+  onOpenOutlook,
+  onOpenResearchMemo,
+  onAskCopilot,
+}: ValuationViewProps) {
   const inputs = company.inputs;
   const A = company.assumptions;
   const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
@@ -54,12 +67,13 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
   const waccCalc = useMemo(() => computeCapmWacc(waccInputs), [waccInputs]);
 
   async function refreshLiveBetaAndRf() {
+    if (waccBusy) return;
     setWaccBusy(true);
     setWaccNotice(null);
     try {
       const mkt = company.market ?? (company.currency.toUpperCase() === 'USD' ? 'US' : 'IN');
       const url = `/api/market/wacc-inputs?ticker=${encodeURIComponent(company.ticker)}&market=${mkt}`;
-      const resp = await fetch(url);
+      const resp = await fetchWithResilience(url, {}, { timeoutMs: 12000, retries: 1 });
       if (!resp.ok) throw new Error('Live market WACC feed unavailable');
       const data = (await resp.json()) as {
         beta?: number | null;
@@ -69,20 +83,26 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
       setWaccInputs((prev) => ({
         ...prev,
         riskFreeRatePct:
-          typeof data.riskFreeRatePct === 'number' ? data.riskFreeRatePct : prev.riskFreeRatePct,
-        beta: typeof data.beta === 'number' ? data.beta : prev.beta,
+          typeof data.riskFreeRatePct === 'number' && Number.isFinite(data.riskFreeRatePct)
+            ? data.riskFreeRatePct
+            : prev.riskFreeRatePct,
+        beta: typeof data.beta === 'number' && Number.isFinite(data.beta) ? data.beta : prev.beta,
         equityRiskPremiumPct:
-          typeof data.equityRiskPremiumPct === 'number'
+          typeof data.equityRiskPremiumPct === 'number' && Number.isFinite(data.equityRiskPremiumPct)
             ? data.equityRiskPremiumPct
             : prev.equityRiskPremiumPct,
       }));
+      const rfText =
+        typeof data.riskFreeRatePct === 'number' && Number.isFinite(data.riskFreeRatePct)
+          ? `${data.riskFreeRatePct.toFixed(2)}%`
+          : '—';
       setWaccNotice(
-        data.beta != null
-          ? `Synced 1Y equity beta (${data.beta.toFixed(2)}) and benchmark Rf (${data.riskFreeRatePct?.toFixed(2)}%).`
-          : `Synced benchmark Rf (${data.riskFreeRatePct?.toFixed(2)}%).`,
+        typeof data.beta === 'number' && Number.isFinite(data.beta)
+          ? `Synced 1Y equity beta (${data.beta.toFixed(2)}) and benchmark Rf (${rfText}).`
+          : `Synced benchmark Rf (${rfText}).`,
       );
     } catch (err) {
-      setWaccNotice(err instanceof Error ? err.message : 'Could not refresh live beta.');
+      setWaccNotice(formatApiErrorMessage(err, 'Could not refresh live beta.'));
     } finally {
       setWaccBusy(false);
     }
@@ -230,13 +250,28 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
 
   return (
     <div>
+      <div className="mb-2.5">
+        <ScenarioControlBar company={company} onUpdateAssumptions={onUpdateAssumptions} />
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Valuation</h2>
-        {onOpenOutlook && (
-          <button type="button" className="btn text-xs py-1 px-2.5" onClick={onOpenOutlook}>
-            AI Forecast & Outlook →
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenResearchMemo && (
+            <button
+              type="button"
+              className="btn btn-tactile-press text-xs py-1 px-2.5 inline-flex items-center gap-1.5"
+              onClick={onOpenResearchMemo}
+            >
+              <FileText className="w-3.5 h-3.5 text-[var(--mode-accent)]" />
+              Generate Research Memo
+            </button>
+          )}
+          {onOpenOutlook && (
+            <button type="button" className="btn text-xs py-1 px-2.5" onClick={onOpenOutlook}>
+              AI Forecast &amp; Outlook →
+            </button>
+          )}
+        </div>
       </div>
       {previewCell && (
         <div
@@ -252,8 +287,9 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
             <span>Equity {sym}{formatNumber(dPerp.eq, company.currency)} {unitShort}</span>
             <span>Implied {sym}{formatNumber(dPerp.px, company.currency)}</span>
             <span className={dPerp.px >= A.px ? 'text-emerald-600 dark:text-emerald-300 font-semibold' : 'text-rose-600 dark:text-rose-300 font-semibold'}>
-              {((dPerp.px / Math.max(0.01, A.px) - 1) * 100 >= 0 ? '+' : '')}
-              {((dPerp.px / Math.max(0.01, A.px) - 1) * 100).toFixed(1)}% vs Spot
+              {Number.isFinite(dPerp.px) && A.px > 0
+                ? `${(dPerp.px / A.px - 1) * 100 >= 0 ? '+' : ''}${((dPerp.px / A.px - 1) * 100).toFixed(1)}% vs Spot`
+                : '— vs Spot'}
             </span>
           </div>
           <button
@@ -413,7 +449,7 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
               Reverse-DCF · Implied Market Expectations
             </h3>
           </div>
-          {reverseDcf.impliedGrowthPct !== null && (
+          {reverseDcf.impliedGrowthPct !== null && Number.isFinite(reverseDcf.impliedGrowthPct) && (
             <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded-full border border-[var(--mode-accent)]/30 bg-[var(--mode-accent-soft)] text-[var(--mode-accent)] font-semibold">
               Implied 5Y CAGR: {reverseDcf.impliedGrowthPct.toFixed(1)}%
             </span>
@@ -426,21 +462,24 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
           {[
             {
               label: 'Market-Implied Growth',
-              val: reverseDcf.impliedGrowthPct ?? 0,
+              val: reverseDcf.impliedGrowthPct !== null && Number.isFinite(reverseDcf.impliedGrowthPct) ? reverseDcf.impliedGrowthPct : 0,
               color: 'bg-[var(--mode-accent)]',
-              text: reverseDcf.impliedGrowthPct !== null ? `${reverseDcf.impliedGrowthPct.toFixed(1)}%` : '–',
+              text:
+                reverseDcf.impliedGrowthPct !== null && Number.isFinite(reverseDcf.impliedGrowthPct)
+                  ? `${reverseDcf.impliedGrowthPct.toFixed(1)}%`
+                  : '—',
             },
             {
               label: `Historical ${histYears.length}Y CAGR`,
-              val: reverseDcf.historicalCagrPct,
+              val: Number.isFinite(reverseDcf.historicalCagrPct) ? reverseDcf.historicalCagrPct : 0,
               color: 'bg-sky-500',
-              text: `${reverseDcf.historicalCagrPct.toFixed(1)}%`,
+              text: Number.isFinite(reverseDcf.historicalCagrPct) ? `${reverseDcf.historicalCagrPct.toFixed(1)}%` : '—',
             },
             {
               label: 'Your Model Forecast',
-              val: reverseDcf.modelForecastGrowthPct,
+              val: Number.isFinite(reverseDcf.modelForecastGrowthPct) ? reverseDcf.modelForecastGrowthPct : 0,
               color: 'bg-amber-500',
-              text: `${reverseDcf.modelForecastGrowthPct.toFixed(1)}%`,
+              text: Number.isFinite(reverseDcf.modelForecastGrowthPct) ? `${reverseDcf.modelForecastGrowthPct.toFixed(1)}%` : '—',
             },
           ].map((bar) => {
             const maxBar = Math.max(
@@ -484,110 +523,26 @@ export function ValuationView({ company, onUpdateAssumptions, onOpenOutlook }: V
           </div>
         </div>
 
-        <div className="panel col-span-12 lg:col-span-6">
-          <div className="ph">
-            Football field
-            <span>{sym} per share · dashed line = current price</span>
-          </div>
-          <div className="pb">
-            <FootballFieldChart
-              currentPrice={A.px}
-              currency={company.currency}
-              ranges={[
-                { label: '52-Week Trading Range', values: range52Prices, color: CHART_PALETTE[3] },
-                { label: 'DCF · Perpetuity Growth', values: scenarioPrices(), color: CHART_PALETTE[0] },
-                { label: 'DCF · Exit Multiple', values: scenarioPrices(A.xm), color: CHART_PALETTE[1] },
-                { label: 'Peer Comps · EV/EBITDA', values: evEbitdaPrices, color: CHART_PALETTE[2] },
-                { label: 'Peer Comps · P/E', values: pePrices, color: 'var(--sem-warn)' },
-              ]}
-            />
-          </div>
+        <div className="col-span-12 xl:col-span-6">
+          <ErrorBoundary moduleName="Valuation Football Field" compact resetKey={company.id}>
+            <ValuationFootballField company={company} />
+          </ErrorBoundary>
         </div>
 
-        <div className="panel col-span-12 lg:col-span-6">
-          <div className="ph flex items-center justify-between gap-2">
-            <span>2D Sensitivity Heatmap (WACC × Terminal g)</span>
-            <span className="font-mono text-[10.5px]">Click cell to preview · Implied {sym} &amp; vs Spot</span>
-          </div>
-          <div className="overflow-x-auto p-2.5">
-            <table className="w-full border-separate border-spacing-1 text-center font-mono tabular-nums text-[11px]">
-              <thead>
-                <tr>
-                  <th className="py-1.5 px-2 text-left text-[10.5px] text-[var(--text-muted)] font-semibold">
-                    WACC \ g
-                  </th>
-                  {growthGrid.map((g, cIdx) => (
-                    <th key={g} className={`py-1.5 px-1.5 text-[10.5px] font-semibold ${cIdx === 2 ? 'text-[var(--mode-accent)]' : 'text-[var(--text-secondary)]'}`}>
-                      {g.toFixed(1)}%
-                      {cIdx === 2 && <span className="block text-[9px] font-sans font-normal opacity-80">Base</span>}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {heatmapMatrix.map((row, rIdx) => (
-                  <tr key={waccGrid[rIdx]}>
-                    <td className={`py-1.5 px-2 text-left text-[10.5px] font-semibold whitespace-nowrap ${rIdx === 2 ? 'text-[var(--mode-accent)]' : 'text-[var(--text-secondary)]'}`}>
-                      {waccGrid[rIdx].toFixed(1)}%
-                      {rIdx === 2 && <span className="ml-1 text-[9px] font-sans font-normal opacity-80">Base</span>}
-                    </td>
-                    {row.map((cell, cIdx) => {
-                      const isCenter = rIdx === 2 && cIdx === 2;
-                      const isSelected = previewCell?.wacc === cell.w && previewCell?.tg === cell.g;
-                      const tint =
-                        cell.upsidePct > 10
-                          ? 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-200 border-emerald-500/35'
-                          : cell.upsidePct < -10
-                            ? 'bg-rose-500/18 text-rose-700 dark:text-rose-200 border-rose-500/35'
-                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-subtle)]';
-                      return (
-                        <td key={`${cell.w}-${cell.g}`} className="p-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewCell(isCenter ? null : { wacc: cell.w, tg: cell.g })
-                            }
-                            aria-label={`WACC ${cell.w.toFixed(1)}%, Terminal Growth ${cell.g.toFixed(1)}%, Implied ${sym}${formatNumber(cell.px, company.currency)}, ${cell.upsidePct.toFixed(1)}% vs spot`}
-                            className={`w-full rounded-md border px-1.5 py-2 transition-all duration-150 cursor-pointer hover:scale-[1.03] hover:z-10 ${tint} ${
-                              isSelected
-                                ? 'ring-2 ring-[var(--mode-accent)] shadow-sm'
-                                : isCenter
-                                  ? 'ring-1 ring-[var(--text-primary)]/60 font-semibold'
-                                  : ''
-                            }`}
-                          >
-                            <div className="font-semibold leading-tight text-[11.5px]">
-                              {formatNumber(cell.px, company.currency)}
-                            </div>
-                            <div className="text-[9.5px] opacity-85 mt-0.5 leading-none">
-                              {cell.upsidePct >= 0 ? '+' : ''}
-                              {cell.upsidePct.toFixed(1)}%
-                            </div>
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-2 px-1 text-[10.5px] text-[var(--text-muted)]">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/40 inline-block" /> &gt; +10% Upside</span>
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-slate-500/30 inline-block" /> Within ±10%</span>
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-rose-500/40 inline-block" /> &lt; −10% Downside</span>
-              </div>
-              {previewCell && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewCell(null)}
-                  className="text-[var(--mode-accent)] font-medium hover:underline cursor-pointer"
-                >
-                  Reset to Base
-                </button>
-              )}
-            </div>
-          </div>
+        <div className="col-span-12 xl:col-span-6">
+          <ErrorBoundary moduleName="2D DCF Sensitivity Heatmap" compact resetKey={company.id}>
+            <DcfSensitivityHeatmap
+              company={company}
+              onSelectCell={(w, colVal, mode) => {
+                if (mode === 'tg') {
+                  onUpdateAssumptions({ w, tg: colVal, sc: 'custom' });
+                } else {
+                  onUpdateAssumptions({ w, xm: colVal, sc: 'custom' });
+                }
+              }}
+              onAskGemini={onAskCopilot}
+            />
+          </ErrorBoundary>
         </div>
       </div>
     </div>

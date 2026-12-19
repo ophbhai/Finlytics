@@ -134,7 +134,7 @@ function IngestionPreview() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-[5px] border border-white/[0.1] bg-[#0D1016] p-0.5">
+        <div className="inline-flex rounded-[5px] border border-white/[0.1] bg-[#0b0b0d] p-0.5">
           <button
             type="button"
             onClick={() => setSource('pdf')}
@@ -164,7 +164,7 @@ function IngestionPreview() {
         {['1. Read file', '2. Extract tables', '3. Map Ind AS', '4. Link citations'].map((stage) => (
           <div
             key={stage}
-            className="rounded-[5px] border border-white/[0.08] bg-[#0D1016] px-2.5 py-2 text-[#CBD5E1] flex items-center justify-between"
+            className="rounded-[5px] border border-white/[0.08] bg-[#0b0b0d] px-2.5 py-2 text-[#CBD5E1] flex items-center justify-between"
           >
             <span>{stage}</span>
             <Check size={12} aria-hidden="true" className="text-[#5EA88A]" />
@@ -341,7 +341,7 @@ function PowerBiPreview() {
           <div className="num font-semibold text-[#7FA6C9]">Dim_Year</div>
           <div className="text-[11px] text-[#8B99AE] mt-1">Year · Date · FiscalPeriod</div>
         </div>
-        <div className="rounded-md border border-[#5EA88A]/45 bg-[#101917] p-3">
+        <div className="rounded-md border border-[#5EA88A]/45 bg-[#111114] p-3">
           <div className="num font-semibold text-[#F4F5F7]">Fact_Financials</div>
           <div className="text-[11px] text-[#94A3B8] mt-1">1-to-many · Item · Value · Source</div>
         </div>
@@ -361,7 +361,7 @@ function PowerBiPreview() {
               className={`px-2.5 py-1 rounded-[4px] text-xs font-medium cursor-pointer transition-colors border ${
                 daxKey === key
                   ? 'bg-[#1F2736] border-white/[0.2] text-[#F4F5F7]'
-                  : 'bg-[#0D1016] border-white/[0.08] text-[#94A3B8] hover:text-[#F4F5F7]'
+                  : 'bg-[#0b0b0d] border-white/[0.08] text-[#94A3B8] hover:text-[#F4F5F7]'
               }`}
             >
               {daxSnippets[key].label}
@@ -466,7 +466,7 @@ function DcfBridgePreview() {
           return (
             <div key={step.label} className="grid grid-cols-[150px_1fr_92px] items-center gap-3 text-xs">
               <span className="text-[#CBD5E1] truncate">{step.label}</span>
-              <div className="h-3 rounded bg-[#161B24] overflow-hidden">
+              <div className="h-3 rounded bg-[#111114] overflow-hidden">
                 <div className={`h-full rounded ${step.color}`} style={{ width: `${widthPct}%` }} />
               </div>
               <span className="num text-right font-medium text-[#F4F5F7]">
@@ -502,7 +502,7 @@ function CompsPreview() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-[5px] border border-white/[0.1] bg-[#0D1016] p-0.5">
+        <div className="inline-flex rounded-[5px] border border-white/[0.1] bg-[#0b0b0d] p-0.5">
           <button
             type="button"
             onClick={() => setCcy('INR')}
@@ -607,7 +607,7 @@ function CopilotPreview() {
             className={`px-3 py-1.5 rounded-[5px] text-xs font-medium cursor-pointer border transition-colors ${
               promptKey === btn.k
                 ? 'bg-[#1F2736] border-white/[0.2] text-[#F4F5F7]'
-                : 'bg-[#0D1016] border-white/[0.08] text-[#94A3B8] hover:text-[#F4F5F7]'
+                : 'bg-[#0b0b0d] border-white/[0.08] text-[#94A3B8] hover:text-[#F4F5F7]'
             }`}
           >
             {btn.label}
@@ -617,24 +617,24 @@ function CopilotPreview() {
 
       <div className="rounded-md border border-white/[0.08] bg-[#0C0F15] p-4 space-y-3 text-xs leading-relaxed">
         <div className="text-[#94A3B8] font-medium">Prompt: {current.q}</div>
-        <div className="text-[#F4F5F7] bg-[#111722] rounded p-3 border border-white/[0.06]">
+        <div className="text-[#F4F5F7] bg-[#111114] rounded p-3 border border-white/[0.06]">
           {current.fact}
         </div>
-        <div className="text-[#CBD5E1] bg-[#101917] rounded p-3 border border-[#5EA88A]/25">
+        <div className="text-[#CBD5E1] bg-[#111114] rounded p-3 border border-[#5EA88A]/25">
           {current.interp}
         </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2.5 text-xs">
-        <div className="rounded-md border border-white/[0.08] bg-[#0D1016] p-2.5">
+        <div className="rounded-md border border-white/[0.08] bg-[#0b0b0d] p-2.5">
           <div className="text-[10.5px] text-[#8B99AE]">Beneish M-Score</div>
           <div className="num font-semibold text-[#5EA88A] mt-0.5">-2.41 · Low risk</div>
         </div>
-        <div className="rounded-md border border-white/[0.08] bg-[#0D1016] p-2.5">
+        <div className="rounded-md border border-white/[0.08] bg-[#0b0b0d] p-2.5">
           <div className="text-[10.5px] text-[#8B99AE]">Altman Z-Score</div>
           <div className="num font-semibold text-[#5EA88A] mt-0.5">4.18 · Safe</div>
         </div>
-        <div className="rounded-md border border-white/[0.08] bg-[#0D1016] p-2.5">
+        <div className="rounded-md border border-white/[0.08] bg-[#0b0b0d] p-2.5">
           <div className="text-[10.5px] text-[#8B99AE]">CFO / PAT (3Y)</div>
           <div className="num font-semibold text-[#F4F5F7] mt-0.5">103.5%</div>
         </div>
@@ -671,7 +671,7 @@ export function CapabilityPreviewModal({
         aria-modal="true"
         aria-labelledby="capability-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="modal-enter w-full max-w-[680px] rounded-lg border border-white/[0.14] bg-[#11141B] text-[#F4F5F7] shadow-2xl overflow-hidden"
+        className="modal-enter w-full max-w-[680px] rounded-lg border border-white/[0.14] bg-[#0b0b0d] text-[#F4F5F7] shadow-2xl overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -706,7 +706,7 @@ export function CapabilityPreviewModal({
           {capability.id === 'copilot' && <CopilotPreview />}
         </div>
 
-        <div className="px-6 py-3.5 border-t border-white/[0.08] bg-[#0D1016] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-3.5 border-t border-white/[0.08] bg-[#0b0b0d] flex flex-wrap items-center justify-between gap-3">
           <span className="text-[11px] text-[#7D8BA1]">
             Interactive example mockup · Illustrative benchmark dataset
           </span>
@@ -724,7 +724,7 @@ export function CapabilityPreviewModal({
                 onClose();
                 onLaunch(capability.mode);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[5px] bg-[#F4F5F7] text-[#0A0C10] text-xs font-semibold hover:bg-white border-0 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[5px] bg-[#F4F5F7] text-[#050506] text-xs font-semibold hover:bg-white border-0 cursor-pointer transition-colors"
             >
               {capability.ctaLabel}
               <ArrowRight size={13} aria-hidden="true" />

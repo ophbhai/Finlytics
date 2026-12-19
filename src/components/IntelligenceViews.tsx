@@ -95,7 +95,7 @@ export function RedFlagsAuditView({ company }: { company: CompanyProfile }) {
                 zScore.zone.startsWith('Safe')
                   ? 'border-[#1d4e3e] bg-[#0b1f18] text-[#6ee7b7]'
                   : zScore.zone.startsWith('Grey')
-                    ? 'border-[#334155] bg-[#0f172a] text-[#cbd5e1]'
+                    ? 'border-white/[0.12] bg-[#111114] text-[#cbd5e1]'
                     : 'border-[#6b2f2f] bg-[#1f0c0c] text-[#fca5a5]'
               }`}
             >
@@ -221,8 +221,8 @@ export function AiAnalystView({
               key={m.id}
               className={`rounded-[8px] px-3.5 py-2.5 text-xs leading-relaxed border ${
                 m.role === 'u'
-                  ? 'bg-[#171b27] border-[#6366f1]/35 text-white ml-8'
-                  : 'bg-[#151922] border-white/[0.07] text-[#f1f5f9] mr-8'
+                  ? 'bg-[#111114] border-[#6366f1]/35 text-white ml-8'
+                  : 'bg-[#111114] border-white/[0.07] text-[#f1f5f9] mr-8'
               }`}
             >
               <div className="text-[10px] uppercase tracking-wider text-[#94a3b8] mb-1">
@@ -290,7 +290,7 @@ export function FormulaAuditLogView({
             {editedList.map((k) => (
               <span
                 key={k}
-                className="num text-[11px] px-2 py-0.5 rounded border border-[#3a4258] bg-[#101420] text-white"
+                className="num text-[11px] px-2 py-0.5 rounded border border-white/[0.12] bg-[#111114] text-white"
               >
                 {k}
               </span>
@@ -407,7 +407,7 @@ export function ExcelTemplatesView({ company }: { company: CompanyProfile }) {
       </div>
 
       {lastDownloaded && (
-        <div className="panel pb border-white/30 bg-[#101018] text-xs text-white">
+        <div className="panel pb border-white/30 bg-[#111114] text-xs text-white">
           Downloaded {lastDownloaded}
         </div>
       )}

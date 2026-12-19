@@ -203,7 +203,7 @@ export function LandingView({
         {/* Subtle Desaturated Institutional Architectural Background */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#0E131D] via-[#0A0C10] to-[#0A0C10]"
+          className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#0b0b0d] via-[#050506] to-[#050506]"
         >
           {!heroImgFailed && (
             <img
@@ -216,6 +216,7 @@ export function LandingView({
           )}
           <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-base)] via-[var(--bg-base)]/90 to-[var(--bg-base)]/60" />
           <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-base)] via-transparent to-[var(--bg-base)]/50" />
+          <div className="absolute inset-0 hero-dot-grid opacity-70" />
         </div>
 
         {/* Market Switcher + Quick Jump + Pause-on-Hover Ticker Tape */}

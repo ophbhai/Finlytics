@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { CompanyProfile, WebSourceLink } from '../finance/types.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import type {
   MarketScope,
   MarketSearchCandidate,
@@ -168,6 +169,8 @@ export function MarketSearchBar({
 }: MarketSearchBarProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
   const currentYear = new Date().getFullYear();
 
   const [query, setQuery] = useState('');
@@ -222,6 +225,16 @@ export function MarketSearchBar({
     return () => document.removeEventListener('mousedown', onDocMouseDown);
   }, []);
 
+  // Cancel any in-flight search request & debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
   const trimmed = query.trim();
   const qLower = trimmed.toLowerCase();
 
@@ -263,16 +276,23 @@ export function MarketSearchBar({
   const effectiveMarketScope: MarketScope =
     scopeTab === 'IN' ? 'IN' : scopeTab === 'US' ? 'US' : 'ALL';
 
-  async function runWebSearch(overrideQuery?: string, overrideMarket?: MarketScope) {
+  async function runWebSearch(overrideQuery?: string, overrideMarket?: MarketScope, isDebounced = false) {
     const targetQ = (overrideQuery ?? query).trim();
     const targetMkt = overrideMarket ?? effectiveMarketScope;
-    if (!targetQ || searching || loadingTicker) return;
+    if (!targetQ || loadingTicker) return;
+    if (!isDebounced && searching) return;
 
-    saveRecent({
-      query: targetQ,
-      label: targetQ,
-      tab: scopeTab,
-    });
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    if (!isDebounced) {
+      saveRecent({
+        query: targetQ,
+        label: targetQ,
+        tab: scopeTab,
+      });
+    }
 
     setOpen(true);
     setSearching(true);
@@ -282,9 +302,11 @@ export function MarketSearchBar({
     try {
       const authHeaders = await optionalAuthHeaders();
       const params = new URLSearchParams({ q: targetQ, market: targetMkt });
-      const resp = await fetch(`/api/market/search?${params.toString()}`, {
-        headers: authHeaders,
-      });
+      const resp = await fetchWithResilience(
+        `/api/market/search?${params.toString()}`,
+        { headers: authHeaders },
+        { timeoutMs: 15000, retries: 1, signal: controller.signal },
+      );
       const json = await resp.json();
       if (!resp.ok) {
         throw new Error(json.error || `Market search failed (${resp.status})`);
@@ -296,12 +318,38 @@ export function MarketSearchBar({
           : [],
       );
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setWebResults([]);
-      setErrorMsg(err instanceof Error ? err.message : 'Web search failed.');
+      setErrorMsg(formatApiErrorMessage(err, 'Web search failed.'));
     } finally {
-      setSearching(false);
+      if (searchAbortRef.current === controller) {
+        setSearching(false);
+      }
     }
   }
+
+  // 200ms debounced search as user types in market tabs
+  useEffect(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (!open || scopeTab === 'gemini' || scopeTab === 'reports' || trimmed.length < 2 || loadingTicker) {
+      return;
+    }
+    if (trimmed === lastSearchedQuery) return;
+    debounceTimerRef.current = window.setTimeout(() => {
+      void runWebSearch(trimmed, effectiveMarketScope, true);
+    }, 200);
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [trimmed, open, scopeTab, effectiveMarketScope, lastSearchedQuery, loadingTicker]);
 
   async function handleLoadCandidate(candidate: {
     ticker: string;
@@ -327,14 +375,18 @@ export function MarketSearchBar({
 
     try {
       const authHeaders = await optionalAuthHeaders();
-      const resp = await fetch('/api/market/load', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          ...candidate,
-          timeline: activeTimeline,
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/market/load',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            ...candidate,
+            timeline: activeTimeline,
+          }),
+        },
+        { timeoutMs: 25000, retries: 1 },
+      );
       const json = await resp.json();
       if (!resp.ok || !json.company) {
         throw new Error(json.error || `Could not load ${candidate.ticker}`);
@@ -343,7 +395,7 @@ export function MarketSearchBar({
       setQuery('');
       setOpen(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load company financials.');
+      setErrorMsg(formatApiErrorMessage(err, 'Failed to load company financials.'));
     } finally {
       setLoadingTicker(null);
     }
@@ -394,20 +446,24 @@ export function MarketSearchBar({
     setErrorMsg(null);
     try {
       const authHeaders = await optionalAuthHeaders();
-      const resp = await fetch('/api/market/load', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          ticker: candidate.ticker,
-          symbol: candidate.symbol,
-          name: candidate.name,
-          sector: candidate.sector,
-          exchange: candidate.exchange,
-          market: candidate.market,
-          query: candidate.name || candidate.ticker,
-          timeline: activeTimeline,
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/market/load',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({
+            ticker: candidate.ticker,
+            symbol: candidate.symbol,
+            name: candidate.name,
+            sector: candidate.sector,
+            exchange: candidate.exchange,
+            market: candidate.market,
+            query: candidate.name || candidate.ticker,
+            timeline: activeTimeline,
+          }),
+        },
+        { timeoutMs: 25000, retries: 1 },
+      );
       const json = await resp.json();
       if (resp.ok && json.company) {
         const loaded = json.company as CompanyProfile;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
@@ -41,6 +41,15 @@ export function ExportStudioModal({
 }: ExportStudioModalProps) {
   const [selected, setSelected] = useState<StudioTab>('excel');
   const [copiedDax, setCopiedDax] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -63,7 +72,13 @@ export function ExportStudioModal({
     try {
       await navigator.clipboard.writeText(SAMPLE_DAX);
       setCopiedDax(true);
-      window.setTimeout(() => setCopiedDax(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedDax(false);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       setCopiedDax(false);
     }

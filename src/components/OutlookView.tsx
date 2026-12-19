@@ -14,6 +14,7 @@ import {
   triggerBrowserDownload,
 } from '../finance/exports.ts';
 import type { CompanyProfile } from '../finance/types.ts';
+import { fetchWithResilience, formatApiErrorMessage } from '../lib/apiClient.ts';
 import { optionalAuthHeaders } from '../lib/firebase.ts';
 import { CHART_PALETTE, MultiLineChart } from './Charts.tsx';
 
@@ -35,7 +36,7 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
     outlook.stance === 'Favourable Fundamentals'
       ? 'border-[#1d4e3e] bg-[#0b1f18] text-[#6ee7b7]'
       : outlook.stance === 'Balanced / Watch Closely'
-        ? 'border-[#334155] bg-[#0f172a] text-[#cbd5e1]'
+        ? 'border-white/[0.12] bg-[#111114] text-[#cbd5e1]'
         : 'border-[#6b2f2f] bg-[#1f0c0c] text-[#fca5a5]';
 
   async function handleGenerateAiNarrative() {
@@ -44,31 +45,35 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
     setAiError(null);
     try {
       const headers = await optionalAuthHeaders();
-      const resp = await fetch('/api/copilot/outlook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({
-          companyName: company.name,
-          ticker: company.ticker,
-          outlookContext: {
-            accountingStandard: company.accountingStandard,
-            currency: company.currency,
-            unitLabel: company.unitLabel,
-            stance: outlook.stance,
-            score: outlook.score,
-            pros: outlook.pros,
-            risks: outlook.risks,
-            scenarios: outlook.scenarios,
-          },
-        }),
-      });
+      const resp = await fetchWithResilience(
+        '/api/copilot/outlook',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({
+            companyName: company.name,
+            ticker: company.ticker,
+            outlookContext: {
+              accountingStandard: company.accountingStandard,
+              currency: company.currency,
+              unitLabel: company.unitLabel,
+              stance: outlook.stance,
+              score: outlook.score,
+              pros: outlook.pros,
+              risks: outlook.risks,
+              scenarios: outlook.scenarios,
+            },
+          }),
+        },
+        { timeoutMs: 35000, retries: 1 },
+      );
       const json = await resp.json();
       if (!resp.ok) {
         throw new Error(json.error || 'Could not generate commentary');
       }
       setAiNarrative(json.narrative || null);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Unable to deepen thesis right now.');
+      setAiError(formatApiErrorMessage(err, 'Unable to deepen thesis right now.'));
     } finally {
       setAiLoading(false);
     }
@@ -89,7 +94,7 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
       <div
         role="note"
         aria-label="Mandatory educational outlook disclaimer"
-        className="rounded-[6px] border border-[#3a4258] bg-[#0e1320] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#cbd5e1]"
+        className="rounded-[6px] border border-white/[0.12] bg-[#0b0b0d] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#cbd5e1]"
       >
         {MANDATORY_OUTLOOK_DISCLAIMER}
       </div>
@@ -143,14 +148,14 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
             </p>
 
             {aiNarrative && (
-              <div className="rounded-[5px] border border-[#2a3142] bg-[#0b0d14] p-2.5 text-xs text-[#d4d4dc] whitespace-pre-wrap leading-relaxed">
+              <div className="rounded-[5px] border border-white/[0.10] bg-[#050506] p-2.5 text-xs text-[#d4d4dc] whitespace-pre-wrap leading-relaxed">
                 {aiNarrative}
               </div>
             )}
             {aiError && <div className="text-xs text-[#f87171]">{aiError}</div>}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <div className="rounded-[5px] border border-[#1d2b24] bg-[#09120e] p-2.5">
+              <div className="rounded-[5px] border border-[#1d2b24] bg-[#0b0b0d] p-2.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6ee7b7] mb-1.5">
                   Key Fundamental Strengths (Pros)
                 </div>
@@ -183,7 +188,7 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
           </div>
           <div className="pb flex-1 flex flex-col justify-between gap-3">
             <div className="space-y-2.5">
-              <div className="rounded-[5px] border border-[#2b344c] bg-[#0e1422] p-3">
+              <div className="rounded-[5px] border border-white/[0.12] bg-[#111114] p-3">
                 <div className="text-[10.5px] uppercase tracking-wider text-[#9fb0ce]">
                   Investor Profile Match
                 </div>
@@ -196,14 +201,14 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-[5px] border border-[#1d1d24] bg-[#09090d] p-2.5">
+                <div className="rounded-[5px] border border-[#1d1d24] bg-[#050506] p-2.5">
                   <div className="text-[10.5px] text-[#8e8e9a]">Current Spot Price</div>
                   <div className="num text-[15px] font-semibold text-white mt-0.5">
                     {sym}
                     {formatNumber(company.assumptions.px, company.currency)}
                   </div>
                 </div>
-                <div className="rounded-[5px] border border-[#1d1d24] bg-[#09090d] p-2.5">
+                <div className="rounded-[5px] border border-[#1d1d24] bg-[#050506] p-2.5">
                   <div className="text-[10.5px] text-[#8e8e9a]">Base DCF Implied Range</div>
                   <div className="num text-[15px] font-semibold text-white mt-0.5">
                     {sym}
@@ -288,8 +293,9 @@ export function OutlookView({ company, onJumpToView }: OutlookViewProps) {
                       {sym}
                       {formatNumber(row.impliedPricePerShare, company.currency)}{' '}
                       <span className={row.upsidePct >= 0 ? 'up' : 'dn'}>
-                        ({row.upsidePct >= 0 ? '+' : ''}
-                        {row.upsidePct.toFixed(1)}%)
+                        ({Number.isFinite(row.upsidePct)
+                          ? `${row.upsidePct >= 0 ? '+' : ''}${row.upsidePct.toFixed(1)}%`
+                          : '—'})
                       </span>
                     </td>
                   </tr>

@@ -16,6 +16,11 @@ import {
   type SeriesKey,
   type StatementTab,
 } from '../finance/types.ts';
+import { safeReadJson, safeWriteJson } from '../lib/safeStorage.ts';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
+import { CashFlowWaterfallCard } from './CashFlowWaterfallCard.tsx';
+
+const MARGIN_SPARKBAR_ROWS = new Set<SeriesKey>(['ebitdam', 'ebitm', 'patm']);
 
 interface AuditEntry {
   id: string;
@@ -85,15 +90,18 @@ export function StatementsView({
   const snapStorageKey = `finlytics_snaps_${company.id}`;
 
   useEffect(() => {
-    try {
-      const savedAudit = localStorage.getItem(auditStorageKey);
-      setAuditLog(savedAudit ? (JSON.parse(savedAudit) as AuditEntry[]) : []);
-      const savedSnaps = localStorage.getItem(snapStorageKey);
-      setSnapshots(savedSnaps ? (JSON.parse(savedSnaps) as ModelSnapshot[]) : []);
-    } catch {
-      setAuditLog([]);
-      setSnapshots([]);
-    }
+    const savedAudit = safeReadJson<AuditEntry[]>(
+      auditStorageKey,
+      [],
+      (v): v is AuditEntry[] => Array.isArray(v),
+    );
+    const savedSnaps = safeReadJson<ModelSnapshot[]>(
+      snapStorageKey,
+      [],
+      (v): v is ModelSnapshot[] => Array.isArray(v),
+    );
+    setAuditLog(savedAudit);
+    setSnapshots(savedSnaps);
   }, [auditStorageKey, snapStorageKey]);
 
   const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
@@ -122,11 +130,7 @@ export function StatementsView({
     };
     setAuditLog((prev) => {
       const next = [entry, ...prev].slice(0, 50);
-      try {
-        localStorage.setItem(auditStorageKey, JSON.stringify(next));
-      } catch {
-        // ignore quota errors
-      }
+      safeWriteJson(auditStorageKey, next);
       return next;
     });
   };
@@ -135,11 +139,7 @@ export function StatementsView({
     onCellChange(entry.key, entry.yearIndex, entry.oldValue);
     setAuditLog((prev) => {
       const next = prev.filter((item) => item.id !== entry.id);
-      try {
-        localStorage.setItem(auditStorageKey, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      safeWriteJson(auditStorageKey, next);
       return next;
     });
   };
@@ -154,11 +154,7 @@ export function StatementsView({
     };
     setSnapshots((prev) => {
       const next = [snap, ...prev].slice(0, 12);
-      try {
-        localStorage.setItem(snapStorageKey, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      safeWriteJson(snapStorageKey, next);
       return next;
     });
     setSnapshotName('');
@@ -447,17 +443,22 @@ export function StatementsView({
             className="w-1.5 h-1.5 rounded-full"
             style={{ background: isBalanced ? 'var(--sem-pos)' : 'var(--sem-warn)' }}
           />
-          Tie-Check Status: {isBalanced ? 'Balanced' : 'Check Needed'} (Δ {Math.abs(chkDelta).toFixed(2)})
+          Tie-Check Status: {isBalanced ? 'Balanced' : 'Check Needed'} (Δ{' '}
+          {Number.isFinite(chkDelta) ? Math.abs(chkDelta).toFixed(2) : '—'})
         </span>
       </div>
 
+      <ErrorBoundary moduleName="Financial Statements Table" compact resetKey={`${company.id}-${tab}`}>
       <div className="panel overflow-auto max-h-[64vh]">
         <table className="fs-table num">
           <thead>
             <tr>
               <th>{sym} {company.unitLabel}</th>
               {histYears.map((y) => (
-                <th key={y}>{y}</th>
+                <th key={y} title="Historical reported (Actual)">
+                  {y}
+                  <span className="block text-[9px] font-normal tracking-wider uppercase opacity-65">Actual</span>
+                </th>
               ))}
               <th>YoY</th>
               <th>{lastIdx}Y CAGR</th>
@@ -493,11 +494,26 @@ export function StatementsView({
                             ? 'up'
                             : 'dn'
                           : '';
+                      const isMarginBar = MARGIN_SPARKBAR_ROWS.has(rowId);
+                      const rawMetric = isMarginBar ? getValue(company.inputs, rowId, colIdx) : NaN;
+                      const barPct =
+                        isMarginBar && Number.isFinite(rawMetric)
+                          ? Math.max(0, Math.min(100, Math.abs(rawMetric) * 100))
+                          : 0;
+                      const barColor =
+                        rawMetric < 0 ? 'rgba(244, 63, 94, 0.14)' : 'var(--mode-accent-soft)';
                       return (
                         <td
                           key={year}
                           tabIndex={0}
-                          className={`${isSel ? 'sel' : ''} ${checkColor}`.trim()}
+                          className={`${isSel ? 'sel' : ''} ${checkColor} ${isMarginBar ? 'sparkbar-cell' : ''}`.trim()}
+                          style={
+                            isMarginBar && barPct > 0
+                              ? {
+                                  backgroundImage: `linear-gradient(to left, ${barColor} ${barPct.toFixed(1)}%, transparent ${barPct.toFixed(1)}%)`,
+                                }
+                              : undefined
+                          }
                           onClick={() => setSelected({ rowId, col: colIdx, rowIdx })}
                           onFocus={() => setSelected({ rowId, col: colIdx, rowIdx })}
                         >
@@ -545,6 +561,15 @@ export function StatementsView({
           </tbody>
         </table>
       </div>
+      </ErrorBoundary>
+
+      {tab === 'cf' && (
+        <div className="mt-3">
+          <ErrorBoundary moduleName="Cash Flow Waterfall" compact resetKey={company.id}>
+            <CashFlowWaterfallCard company={company} />
+          </ErrorBoundary>
+        </div>
+      )}
 
       {selectedRefKey && (
         <div className="panel pb mt-3">

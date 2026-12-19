@@ -14,6 +14,7 @@ export interface ToastItem {
 interface ToastStackProps {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
+  position?: 'bottom-right' | 'top-center';
 }
 
 const TONE_META: Record<
@@ -25,14 +26,19 @@ const TONE_META: Record<
   warning: { accent: 'var(--sem-warn)', Icon: AlertTriangle },
 };
 
-export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
+export function ToastStack({ toasts, onDismiss, position = 'bottom-right' }: ToastStackProps) {
   if (toasts.length === 0) return null;
+
+  const posClass =
+    position === 'top-center'
+      ? 'fixed top-14 left-1/2 -translate-x-1/2 z-[96] flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))] pointer-events-none'
+      : 'fixed bottom-4 right-4 z-[90] flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))] pointer-events-none';
 
   return (
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className="fixed bottom-4 right-4 z-[90] flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))] pointer-events-none"
+      className={posClass}
     >
       {toasts.slice(-3).map((toast) => {
         const { accent, Icon } = TONE_META[toast.tone];

@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { memo, useState, type MouseEvent } from 'react';
 import { formatNumber, getCurrencySymbol } from '../finance/engine.ts';
 
 export const CHART_PALETTE = ['#6366f1', '#10b981', '#818cf8', '#34d399', '#f43f5e'] as const;
@@ -57,7 +57,7 @@ function FloatingTip({ tip }: { tip: TooltipState | null }) {
   );
 }
 
-export function Sparkline({ values, color }: { values: number[]; color: string }) {
+export const Sparkline = memo(function Sparkline({ values, color }: { values: number[]; color: string }) {
   const clean = values.map((v) => (Number.isFinite(v) ? v : 0));
   const lo = Math.min(...clean);
   const hi = Math.max(...clean);
@@ -70,9 +70,9 @@ export function Sparkline({ values, color }: { values: number[]; color: string }
       <polyline fill="none" stroke={color} strokeWidth={1.6} points={points} />
     </svg>
   );
-}
+});
 
-export function ComboChart({
+export const ComboChart = memo(function ComboChart({
   labels,
   bars,
   line,
@@ -183,10 +183,10 @@ export function ComboChart({
               />
             ))}
             <text x={W - r + 5} y={t + 8} className="ax num">
-              {lineHi.toFixed(0)}%
+              {Number.isFinite(lineHi) ? `${lineHi.toFixed(0)}%` : '—'}
             </text>
             <text x={W - r + 5} y={t + ph} className="ax num">
-              {lineLo.toFixed(0)}%
+              {Number.isFinite(lineLo) ? `${lineLo.toFixed(0)}%` : '—'}
             </text>
           </g>
         )}
@@ -195,7 +195,7 @@ export function ComboChart({
           const text = [
             label,
             ...bars.map((b) => `${b.name}: ${formatNumber(b.values[i], currency)}`),
-            ...(line ? [`${line.name}: ${line.values[i].toFixed(1)}%`] : []),
+            ...(line ? [`${line.name}: ${Number.isFinite(line.values[i]) ? `${line.values[i].toFixed(1)}%` : '—'}`] : []),
           ].join('\n');
           return (
             <rect
@@ -214,9 +214,9 @@ export function ComboChart({
       <FloatingTip tip={tip} />
     </div>
   );
-}
+});
 
-export function MultiLineChart({
+export const MultiLineChart = memo(function MultiLineChart({
   labels,
   series,
   zeroBase = false,
@@ -316,9 +316,9 @@ export function MultiLineChart({
       <FloatingTip tip={tip} />
     </div>
   );
-}
+});
 
-export function SignedBarChart({
+export const SignedBarChart = memo(function SignedBarChart({
   bars,
   currency = 'INR',
   ariaLabel,
@@ -423,9 +423,9 @@ export function SignedBarChart({
       <FloatingTip tip={tip} />
     </div>
   );
-}
+});
 
-export function StackedPercentChart({
+export const StackedPercentChart = memo(function StackedPercentChart({
   labels,
   series,
   ariaLabel,
@@ -491,7 +491,7 @@ export function StackedPercentChart({
         {labels.map((label, i) => {
           const text = [
             `${label} (% of revenue)`,
-            ...series.map((s) => `${s.name}: ${s.values[i].toFixed(1)}%`),
+            ...series.map((s) => `${s.name}: ${Number.isFinite(s.values[i]) ? `${s.values[i].toFixed(1)}%` : '—'}`),
           ].join('\n');
           return (
             <rect
@@ -510,9 +510,9 @@ export function StackedPercentChart({
       <FloatingTip tip={tip} />
     </div>
   );
-}
+});
 
-export function FootballFieldChart({
+export const FootballFieldChart = memo(function FootballFieldChart({
   ranges,
   currentPrice,
   currency = 'INR',
@@ -636,4 +636,4 @@ export function FootballFieldChart({
       <FloatingTip tip={tip} />
     </div>
   );
-}
+});

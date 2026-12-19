@@ -7,48 +7,48 @@
 :root,
 .dark,
 [data-theme='dark'] {
-  /* Core layered surface hierarchy — Dark Theme (default) */
-  --bg-base: #0c0e12;
-  --bg-surface: #11141b;
-  --bg-elevated: #151922;
-  --bg-hover: #1b202b;
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-strong: rgba(255, 255, 255, 0.12);
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
-  --text-muted: #6b7280;
+  /* Core layered surface hierarchy — True Neutral Obsidian / Carbon Black */
+  --bg-base: #050506;
+  --bg-surface: #0b0b0d;
+  --bg-elevated: #111114;
+  --bg-hover: #18181c;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 
   /* Financial semantic palette (muted, institutional) */
   --sem-pos: #10b981;
   --sem-pos-bg: rgba(16, 185, 129, 0.1);
-  --sem-pos-border: rgba(16, 185, 129, 0.25);
+  --sem-pos-border: rgba(16, 185, 129, 0.28);
   --sem-neg: #f43f5e;
   --sem-neg-bg: rgba(244, 63, 94, 0.1);
-  --sem-neg-border: rgba(244, 63, 94, 0.25);
+  --sem-neg-border: rgba(244, 63, 94, 0.28);
   --sem-warn: #f59e0b;
   --sem-warn-bg: rgba(245, 158, 11, 0.1);
   --sem-warn-border: rgba(245, 158, 11, 0.28);
 
-  /* Legacy alias tokens synced directly to canonical design tokens */
+  /* Legacy alias tokens synced directly to canonical obsidian tokens */
   --bg: var(--bg-base);
   --line: var(--border-subtle);
   --panel: var(--bg-elevated);
   --surface: var(--bg-surface);
   --surface-hover: var(--bg-hover);
   --header-bg: var(--bg-surface);
-  --header-glass: rgba(17, 20, 27, 0.84);
+  --header-glass: rgba(11, 11, 13, 0.88);
   --tx: var(--text-primary);
-  --tx-strong: #f9fafb;
+  --tx-strong: #ffffff;
   --mut: var(--text-secondary);
-  --ac: #f3f4f6;
+  --ac: #f5f5f7;
 
-  /* Mode 1 — Company Studio (Indigo accent) */
+  /* Mode 1 — Company Studio (Indigo accent highlight only — no background fill) */
   --mode-accent: #6366f1;
   --mode-accent-hover: #4f46e5;
   --mode-accent-soft: rgba(99, 102, 241, 0.12);
-  --mode-accent-border: rgba(99, 102, 241, 0.34);
+  --mode-accent-border: rgba(99, 102, 241, 0.36);
   --mode-accent-text: #818cf8;
-  --mode-workspace-glow: radial-gradient(860px 380px at 8% 0%, rgba(99, 102, 241, 0.065), transparent 62%);
+  --mode-workspace-glow: none;
 
   /* Chart & semantic aliases */
   --bad: var(--sem-neg);
@@ -58,25 +58,25 @@
   --vi: #a78bfa;
   --chart-grid: rgba(255, 255, 255, 0.06);
   --chart-zero: rgba(255, 255, 255, 0.16);
-  --chart-axis: #7a8394;
-  --chart-forecast-shade: rgba(255, 255, 255, 0.035);
+  --chart-axis: #71717a;
+  --chart-forecast-shade: rgba(255, 255, 255, 0.03);
   color-scheme: dark;
 }
 
-/* Mode 2 — Analyst Forecast (Emerald accent) */
+/* Mode 2 — Analyst Forecast (Emerald accent highlight only — no background fill) */
 [data-mode='analysis'] {
   --mode-accent: #10b981;
   --mode-accent-hover: #059669;
   --mode-accent-soft: rgba(16, 185, 129, 0.12);
-  --mode-accent-border: rgba(16, 185, 129, 0.34);
+  --mode-accent-border: rgba(16, 185, 129, 0.36);
   --mode-accent-text: #34d399;
-  --mode-workspace-glow: radial-gradient(860px 380px at 8% 0%, rgba(16, 185, 129, 0.055), transparent 62%);
+  --mode-workspace-glow: none;
 }
 
 /* Light Theme */
 .light,
 [data-theme='light'] {
-  --bg-base: #f8f9fb;
+  --bg-base: #f7f8fa;
   --bg-surface: #ffffff;
   --bg-elevated: #f1f5f9;
   --bg-hover: #e9eef5;
@@ -598,7 +598,16 @@
     position: sticky;
     left: 0;
     background: var(--bg-elevated);
+    border-right: 1px solid var(--border-subtle);
+    box-shadow: 4px 0 12px -4px rgba(0, 0, 0, 0.26);
     z-index: 1;
+  }
+
+  .light .fs-table th:first-child,
+  .light .fs-table td:first-child,
+  [data-theme='light'] .fs-table th:first-child,
+  [data-theme='light'] .fs-table td:first-child {
+    box-shadow: 4px 0 10px -4px rgba(15, 23, 42, 0.08);
   }
 
   .fs-table td:first-child {
@@ -801,6 +810,207 @@
   [data-theme='light'] svg .hit:hover {
     fill: rgba(15, 23, 42, 0.04);
   }
+
+  /* Compact Workspace Density Mode */
+  [data-density='compact'] .fs-table th,
+  [data-density='compact'] .fs-table td {
+    padding: 3px 8px;
+    height: 28px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+
+  [data-density='compact'] .ph {
+    padding: 7px 12px;
+  }
+
+  [data-density='compact'] .pb {
+    padding: 9px 12px;
+  }
+
+  /* Tabular monospace alias for financial numerals */
+  .font-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* Subtle dark inner top bevel on elevated panels */
+  .dark .panel,
+  [data-theme='dark'] .panel {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  /* Architectural dot-grid backdrop with smooth radial fade for Hero */
+  .hero-dot-grid {
+    background-image: radial-gradient(rgba(161, 161, 170, 0.14) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 35%, #000 30%, transparent 100%);
+    mask-image: radial-gradient(ellipse 75% 70% at 50% 35%, #000 30%, transparent 100%);
+  }
+
+  .light .hero-dot-grid,
+  [data-theme='light'] .hero-dot-grid {
+    background-image: radial-gradient(rgba(15, 23, 42, 0.11) 1px, transparent 1px);
+  }
+}
+
+/* Neutral Obsidian Dark Override & TradingView Terminal Shell */
+:root[data-theme='dark'],
+.dark[data-theme='dark'],
+[data-mode][data-theme='dark'] {
+  --bg-base: #050506;
+  --bg-surface: #0b0b0d;
+  --bg-elevated: #111114;
+  --bg-hover: #18181c;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+}
+
+.tv-shell {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+}
+
+.tv-panel,
+.tv-dock,
+.tv-topbar {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+
+[data-theme='dark'] .tv-shell {
+  background-color: #050506;
+}
+
+[data-theme='dark'] .tv-panel,
+[data-theme='dark'] .tv-dock,
+[data-theme='dark'] .tv-topbar {
+  background-color: #0b0b0d;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme='light'] .tv-shell {
+  background-color: #f7f8fa !important;
+  color: #0f172a !important;
+}
+
+[data-theme='light'] .tv-panel,
+[data-theme='light'] .tv-dock,
+[data-theme='light'] .tv-topbar {
+  background-color: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+[data-theme='light'] .tv-shell [class*='bg-[#050506]'] {
+  background-color: #f7f8fa !important;
+}
+[data-theme='light'] .tv-shell [class*='bg-[#0B0B0D]'] {
+  background-color: #ffffff !important;
+}
+[data-theme='light'] .tv-shell [class*='bg-[#111114]'] {
+  background-color: #f1f5f9 !important;
+}
+[data-theme='light'] .tv-shell [class*='bg-[#18181C]'] {
+  background-color: #e2e8f0 !important;
+}
+[data-theme='light'] .tv-shell [class*='text-[#F5F5F7]'] {
+  color: #0f172a !important;
+}
+[data-theme='light'] .tv-shell [class*='text-[#A1A1AA]'] {
+  color: #475569 !important;
+}
+[data-theme='light'] .tv-shell [class*='text-[#71717A]'] {
+  color: #64748b !important;
+}
+[data-theme='light'] .tv-shell [class*='border-white/'] {
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+[data-theme='light'] .tv-shell [class*='divide-white/'] > :not(:first-child) {
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* === FINLYTICS OBSIDIAN MICRO-POLISH === */
+/* 1. Ultra-thin institutional scrollbars */
+[data-theme='dark'] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+[data-theme='dark'] ::-webkit-scrollbar-track {
+  background: #050506;
+}
+[data-theme='dark'] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* 2. Crisp physical top-edge highlight on dark cards & panels */
+[data-theme='dark'] .obsidian-card {
+  background: #0b0b0d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+[data-theme='light'] .obsidian-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+/* 3. Tactile button press (Linear-style) */
+.btn-tactile {
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms ease, border-color 150ms ease;
+}
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 4. Live price tick flash (for Watchlist & Header price updates) */
+@keyframes tickUp {
+  0% { background-color: rgba(8, 153, 129, 0.28); }
+  100% { background-color: transparent; }
+}
+@keyframes tickDown {
+  0% { background-color: rgba(242, 54, 69, 0.28); }
+  100% { background-color: transparent; }
+}
+.flash-up {
+  animation: tickUp 650ms ease-out;
+}
+.flash-down {
+  animation: tickDown 650ms ease-out;
+}
+
+/* 5. Skeleton shimmer for loading states (zero jarring white flashes) */
+@keyframes obsidianShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton-obsidian {
+  background: linear-gradient(90deg, #111114 25%, #1a1a20 50%, #111114 75%);
+  background-size: 200% 100%;
+  animation: obsidianShimmer 1.4s infinite linear;
+}
+[data-theme='light'] .skeleton-obsidian {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+}
+
+/* 6. Crisp institutional table hover precision */
+[data-theme='dark'] .fs-table tbody tr:hover td {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+[data-theme='light'] .fs-table tbody tr:hover td {
+  background-color: rgba(15, 23, 42, 0.03);
+}
+.fs-table.num td:not(:first-child),
+.fs-table.num th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ==========================================================================
@@ -1309,14 +1519,105 @@ select:focus-visible {
     visibility: hidden;
   }
   #research-pdf-sheet,
-  #research-pdf-sheet * {
+  #research-pdf-sheet *,
+  #boardroom-tearsheet-sheet,
+  #boardroom-tearsheet-sheet * {
     visibility: visible;
   }
-  #research-pdf-sheet {
+  #research-pdf-sheet,
+  #boardroom-tearsheet-sheet {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
     max-width: none !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+    padding: 16mm !important;
+  }
+  #boardroom-tearsheet-sheet * {
+    background: transparent !important;
+    color: #09090b !important;
+    border-color: #d4d4d8 !important;
+    box-shadow: none !important;
   }
 }
+
+/* === MARKETS HOME (STAGE 1) MOTION & LIGHT THEME === */
+@keyframes marketsMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.markets-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marketsMarquee 38s linear infinite;
+}
+
+.markets-marquee-wrap:hover .markets-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes stageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stage-enter {
+  animation: stageEnter 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme='light'] .markets-shell {
+  background: #ffffff !important;
+  color: #09090b !important;
+}
+
+[data-theme='light'] .markets-shell .obsidian-card {
+  background: #f4f5f7 !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+  box-shadow: none !important;
+}
+
+[data-theme='light'] .markets-shell [class*='bg-[#050506]'] {
+  background-color: #ffffff !important;
+}
+[data-theme='light'] .markets-shell [class*='bg-[#0B0B0D]'],
+[data-theme='light'] .markets-shell [class*='bg-[#0b0b0d]'] {
+  background-color: #f4f5f7 !important;
+}
+[data-theme='light'] .markets-shell [class*='bg-[#111114]'] {
+  background-color: #ffffff !important;
+}
+[data-theme='light'] .markets-shell [class*='bg-[#18181C]'],
+[data-theme='light'] .markets-shell [class*='hover:bg-[#18181C]']:hover {
+  background-color: #e9ebef !important;
+}
+[data-theme='light'] .markets-shell [class*='border-white/'] {
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}
+[data-theme='light'] .markets-shell [class*='text-[#F5F5F7]'],
+[data-theme='light'] .markets-shell [class*='text-white'] {
+  color: #09090b !important;
+}
+[data-theme='light'] .markets-shell [class*='text-[#A1A1AA]'] {
+  color: #3f3f46 !important;
+}
+[data-theme='light'] .markets-shell [class*='text-[#71717A]'] {
+  color: #52525b !important;
+}
+[data-theme='light'] .markets-shell .btn-emerald-cta,
+[data-theme='light'] .markets-shell .btn-emerald-cta * {
+  color: #050506 !important;
+}
+
