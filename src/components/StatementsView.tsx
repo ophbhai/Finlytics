@@ -1,10 +1,14 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import { History, RotateCcw, Save } from 'lucide-react';
 import {
   ROW_MAP,
   STATEMENT_SCHEMA,
   computeCellDisplay,
+  formatNumber,
   getCurrencySymbol,
+  getValue,
 } from '../finance/engine.ts';
+import { evaluateCellShortcut } from '../finance/forensics.ts';
 import {
   HISTORICAL_YEARS,
   type CompanyProfile,
@@ -12,6 +16,25 @@ import {
   type SeriesKey,
   type StatementTab,
 } from '../finance/types.ts';
+
+interface AuditEntry {
+  id: string;
+  timestamp: string;
+  key: InputSeriesKey;
+  lineItem: string;
+  yearIndex: number;
+  yearLabel: string;
+  oldValue: number;
+  newValue: number;
+  source: 'Manual' | 'Gemini';
+}
+
+interface ModelSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  editCount: number;
+}
 
 interface StatementsViewProps {
   company: CompanyProfile;
@@ -53,10 +76,93 @@ export function StatementsView({
   const [selected, setSelected] = useState<{ rowId: SeriesKey; col: number | 'y' | 'g'; rowIdx: number } | null>(null);
   const [draftNote, setDraftNote] = useState('');
   const [postingNote, setPostingNote] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
+  const [snapshots, setSnapshots] = useState<ModelSnapshot[]>([]);
+  const [snapshotName, setSnapshotName] = useState('');
+
+  const auditStorageKey = `finlytics_audit_${company.id}`;
+  const snapStorageKey = `finlytics_snaps_${company.id}`;
+
+  useEffect(() => {
+    try {
+      const savedAudit = localStorage.getItem(auditStorageKey);
+      setAuditLog(savedAudit ? (JSON.parse(savedAudit) as AuditEntry[]) : []);
+      const savedSnaps = localStorage.getItem(snapStorageKey);
+      setSnapshots(savedSnaps ? (JSON.parse(savedSnaps) as ModelSnapshot[]) : []);
+    } catch {
+      setAuditLog([]);
+      setSnapshots([]);
+    }
+  }, [auditStorageKey, snapStorageKey]);
 
   const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
   const lastIdx = histYears.length - 1;
   const sym = getCurrencySymbol(company.currency);
+
+  const commitWithAudit = (
+    inputKey: InputSeriesKey,
+    yearIndex: number,
+    newValue: number,
+    source: 'Manual' | 'Gemini' = 'Manual',
+  ) => {
+    const oldValue = company.inputs[inputKey]?.[yearIndex] ?? 0;
+    if (Math.abs(newValue - oldValue) < 1e-6) return;
+    onCellChange(inputKey, yearIndex, newValue);
+    const entry: AuditEntry = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      key: inputKey,
+      lineItem: ROW_MAP[inputKey]?.l ?? inputKey,
+      yearIndex,
+      yearLabel: histYears[yearIndex] ?? `Y${yearIndex + 1}`,
+      oldValue,
+      newValue,
+      source,
+    };
+    setAuditLog((prev) => {
+      const next = [entry, ...prev].slice(0, 50);
+      try {
+        localStorage.setItem(auditStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  };
+
+  const revertAuditEntry = (entry: AuditEntry) => {
+    onCellChange(entry.key, entry.yearIndex, entry.oldValue);
+    setAuditLog((prev) => {
+      const next = prev.filter((item) => item.id !== entry.id);
+      try {
+        localStorage.setItem(auditStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const saveSnapshot = () => {
+    const label = snapshotName.trim() || `Board Deck v${snapshots.length + 1}`;
+    const snap: ModelSnapshot = {
+      id: `${Date.now()}`,
+      label,
+      createdAt: new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      editCount: editedKeys.size,
+    };
+    setSnapshots((prev) => {
+      const next = [snap, ...prev].slice(0, 12);
+      try {
+        localStorage.setItem(snapStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setSnapshotName('');
+  };
 
   const visibleRows = STATEMENT_SCHEMA.filter((r) => r.tab === tab);
   const selectedRow = selected ? ROW_MAP[selected.rowId] : null;
@@ -75,6 +181,23 @@ export function StatementsView({
     ? comments.filter((c) => c.targetRef === selectedRefKey)
     : [];
 
+  // Live Balance Sheet Tie-Check (Assets - Liabilities & Equity) on latest fiscal year
+  const latestChkRaw = getValue(company.inputs, 'chk', lastIdx);
+  const chkDelta = Number.isFinite(latestChkRaw) ? latestChkRaw : 0;
+  const isBalanced = Math.abs(chkDelta) < 0.5;
+  const activeColIdx = selected && typeof selected.col === 'number' ? selected.col : lastIdx;
+  const evaluatedFormula =
+    selectedRow?.e && typeof selected?.col === 'number'
+      ? selectedRow.e.replace(/[a-z_]+/g, (dep) => {
+          const val = getValue(company.inputs, dep as SeriesKey, activeColIdx);
+          return Number.isFinite(val) ? formatNumber(val, company.currency) : dep;
+        })
+      : null;
+  const selectedValueDisplay =
+    selectedRow && selected
+      ? computeCellDisplay(company.inputs, selectedRow.id!, selected.col, lastIdx, company.currency)
+      : null;
+
   const handleNoteSubmit = async () => {
     if (!selectedRefKey || !draftNote.trim()) return;
     setPostingNote(true);
@@ -90,7 +213,7 @@ export function StatementsView({
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Statements</h2>
-        <span className="text-xs text-[#8a8a95]">
+        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
           {company.name} · {company.accountingStandard} · {company.currency} {company.unitLabel} ·{' '}
           {fiscalCalendar === 'apr-mar' ? 'Apr–Mar FY' : 'Jan–Dec FY'}
         </span>
@@ -120,7 +243,7 @@ export function StatementsView({
 
         <button
           type="button"
-          className="btn"
+          className="btn btn-tactile-press"
           disabled={editedKeys.size === 0}
           title={editedKeys.size === 0 ? 'No manual edits to restore' : 'Restore original filing numbers'}
           onClick={onResetEdits}
@@ -128,34 +251,204 @@ export function StatementsView({
           Reset edits
         </button>
 
+        <button
+          type="button"
+          className={`btn btn-tactile-press inline-flex items-center gap-1.5 ${auditOpen ? 'act' : ''}`}
+          aria-expanded={auditOpen}
+          onClick={() => setAuditOpen((v) => !v)}
+        >
+          <History className="w-3.5 h-3.5" />
+          Audit Trail ({auditLog.length})
+        </button>
+
         {editedKeys.size > 0 && (
-          <span className="text-xs text-white font-medium num">
-            {editedKeys.size} cell(s) edited
+          <span className="text-xs font-medium font-mono text-[var(--mode-accent)]">
+            {editedKeys.size} cell(s) edited · +10% / *1.15 supported
           </span>
         )}
         {resetNotice && <span className="text-xs up">{resetNotice}</span>}
       </div>
 
+      {auditOpen && (
+        <div className="panel p-3.5 mb-2.5 border border-[var(--mode-accent)]/30 bg-[var(--bg-surface)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div>
+              <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                Change History &amp; Snapshots
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Double-click any editable cell and enter shortcuts like <span className="font-mono">+10%</span>, <span className="font-mono">-5%</span>, <span className="font-mono">*1.15</span>, or <span className="font-mono">+=250</span>.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                placeholder="e.g. Board Deck v1"
+                value={snapshotName}
+                onChange={(e) => setSnapshotName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && saveSnapshot()}
+                className="fs-input text-xs w-40 py-1 px-2"
+                aria-label="Snapshot name"
+              />
+              <button
+                type="button"
+                onClick={saveSnapshot}
+                className="btn pri btn-shimmer text-xs py-1 px-2.5 inline-flex items-center gap-1"
+              >
+                <Save className="w-3 h-3" /> Save Snapshot
+              </button>
+            </div>
+          </div>
+
+          {snapshots.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {snapshots.map((sn) => (
+                <span
+                  key={sn.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--mode-accent)]/30 bg-[var(--mode-accent-soft)] px-2.5 py-0.5 text-[10.5px] font-mono text-[var(--text-primary)]"
+                >
+                  <strong className="font-sans">{sn.label}</strong> · {sn.createdAt} ({sn.editCount} edits)
+                </span>
+              ))}
+            </div>
+          )}
+
+          {auditLog.length === 0 ? (
+            <div className="text-[11.5px] text-[var(--text-muted)] py-2">
+              No edits recorded yet. Edit any cell in Income Statement, Balance Sheet, or Cash Flow to log changes here.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-48">
+              <table className="w-full text-[11.5px] font-mono">
+                <thead>
+                  <tr className="text-left text-[var(--text-muted)] border-b border-[var(--border-subtle)]">
+                    <th className="py-1 pr-3 font-sans">Time</th>
+                    <th className="py-1 pr-3 font-sans">Line Item</th>
+                    <th className="py-1 pr-3">Year</th>
+                    <th className="py-1 pr-3">Old → New</th>
+                    <th className="py-1 pr-3 font-sans">Source</th>
+                    <th className="py-1 text-right font-sans">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLog.map((entry) => (
+                    <tr key={entry.id} className="border-b border-[var(--border-subtle)]/60">
+                      <td className="py-1.5 pr-3 text-[var(--text-muted)]">{entry.timestamp}</td>
+                      <td className="py-1.5 pr-3 font-sans text-[var(--text-primary)]">{entry.lineItem}</td>
+                      <td className="py-1.5 pr-3 text-[var(--text-secondary)]">{entry.yearLabel}</td>
+                      <td className="py-1.5 pr-3 tabular-nums">
+                        <span className="text-[var(--text-muted)]">{formatNumber(entry.oldValue, company.currency)}</span>
+                        <span className="mx-1.5">→</span>
+                        <span className="text-indigo-500 font-semibold">{formatNumber(entry.newValue, company.currency)}</span>
+                      </td>
+                      <td className="py-1.5 pr-3 font-sans">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                          {entry.source}
+                        </span>
+                      </td>
+                      <td className="py-1.5 text-right font-sans">
+                        <button
+                          type="button"
+                          onClick={() => revertAuditEntry(entry)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--mode-accent)] hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Revert
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Formula Audit & Provenance Inspector Bar */}
       <div
-        className="flex flex-wrap items-center gap-2.5 px-2.5 py-1.5 border border-[#1d1d24] rounded-[6px] mb-2 text-xs bg-[#07070a]"
+        className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 border rounded-[6px] mb-2.5 text-xs"
+        style={{
+          background: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
         aria-live="polite"
       >
-        <span className="text-[#60a5fa] font-semibold min-w-[34px] num">{selectedCoord}</span>
-        {selectedRow ? (
-          <>
-            <strong className="text-white">
-              {selectedRow.l}
-              {typeof selected?.col === 'number' ? ` · ${histYears[selected.col]}` : ''}
-            </strong>
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <span
+            className="num font-semibold px-1.5 py-0.5 rounded-[4px] border shrink-0 text-[11px]"
+            style={{
+              background: 'var(--mode-accent-soft)',
+              borderColor: 'var(--mode-accent-border)',
+              color: 'var(--mode-accent-text)',
+            }}
+          >
+            fx {selectedCoord}
+          </span>
+          {selectedRow ? (
+            <>
+              <strong className="shrink-0" style={{ color: 'var(--tx-strong)' }}>
+                {selectedRow.l}
+                {typeof selected?.col === 'number' ? ` · ${histYears[selected.col]}` : ''}
+              </strong>
+              {selectedRow.e ? (
+                <code
+                  className="num text-[11px] px-2 py-0.5 rounded-[4px] border break-words"
+                  style={{
+                    background: 'var(--bg-base)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  = {selectedRow.e.replace(/[a-z_]+/g, (dep) => ROW_MAP[dep]?.l ?? dep)}
+                  {evaluatedFormula ? `  [${evaluatedFormula}] = ${selectedValueDisplay}` : ''}
+                </code>
+              ) : (
+                <span className="num text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Direct Input · <strong style={{ color: 'var(--text-primary)' }}>{selectedValueDisplay}</strong>
+                </span>
+              )}
+              <span
+                className="num text-[10.5px] px-1.5 py-0.5 rounded-[4px] border shrink-0"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {selectedRow.e
+                  ? 'Derived Formula'
+                  : `Provenance: ${company.sourcePages[selectedRow.id as InputSeriesKey] ?? selectedRow.s ?? 'Filing'}`}
+              </span>
+            </>
+          ) : (
             <span className="mut">
-              {selectedRow.e
-                ? `= ${selectedRow.e.replace(/[a-z_]+/g, (dep) => ROW_MAP[dep]?.l ?? dep)} (calculated)`
-                : `Input · source ${company.sourcePages[selectedRow.id as InputSeriesKey] ?? selectedRow.s ?? 'filing'} · edit to recalculate`}
+              Select any cell to inspect its <span className="num">fx</span> formula &amp; filing provenance. Dashed cells are editable inputs.
             </span>
-          </>
-        ) : (
-          <span className="mut">Select any cell to inspect its formula. Outlined cells are editable inputs.</span>
-        )}
+          )}
+        </div>
+
+        <span
+          className={`num inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] border text-[11px] font-medium shrink-0 ${
+            isBalanced ? 'delta-pill-pos' : ''
+          }`}
+          style={
+            isBalanced
+              ? undefined
+              : {
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  borderColor: 'rgba(245, 158, 11, 0.4)',
+                  color: 'var(--sem-warn)',
+                }
+          }
+          title={`Latest fiscal year (${histYears[lastIdx]}) Assets minus Liabilities & Equity`}
+        >
+          <span
+            aria-hidden="true"
+            className="w-1.5 h-1.5 rounded-full"
+            style={{ background: isBalanced ? 'var(--sem-pos)' : 'var(--sem-warn)' }}
+          />
+          Tie-Check Status: {isBalanced ? 'Balanced' : 'Check Needed'} (Δ {Math.abs(chkDelta).toFixed(2)})
+        </span>
       </div>
 
       <div className="panel overflow-auto max-h-[64vh]">
@@ -222,9 +515,10 @@ export function StatementsView({
                         key={`${company.id}-${inputKey}-${year}`}
                         value={rawValue}
                         label={`${row.l} ${year}`}
-                        className={`editable-cell ${isEdited ? 'ed' : ''} ${isSel ? 'sel' : ''}`}
+                        isEdited={isEdited}
+                        className={`editable-cell relative ${isEdited ? 'ed' : ''} ${isSel ? 'sel' : ''}`}
                         onSelect={() => setSelected({ rowId, col: colIdx, rowIdx })}
-                        onCommit={(val) => onCellChange(inputKey, colIdx, val)}
+                        onCommit={(val) => commitWithAudit(inputKey, colIdx, val, 'Manual')}
                       />
                     );
                   })}
@@ -255,7 +549,7 @@ export function StatementsView({
       {selectedRefKey && (
         <div className="panel pb mt-3">
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="font-semibold text-xs text-[#ecece9]">
+            <span className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
               Analyst annotation · {selectedRefKey}
             </span>
             {!isSignedIn && (
@@ -272,10 +566,14 @@ export function StatementsView({
           {activeComments.length > 0 && (
             <div className="space-y-1.5 mb-2">
               {activeComments.map((c) => (
-                <div key={c.id} className="text-xs border-b border-[#18181d] pb-1">
-                  <span className="text-white font-medium">{c.authorEmail}</span>
+                <div
+                  key={c.id}
+                  className="text-xs border-b pb-1"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{c.authorEmail}</span>
                   <span className="mut"> · {new Date(c.createdAt).toLocaleDateString()}</span>
-                  <div className="text-[#ecece9] mt-0.5">{c.body}</div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-secondary)' }}>{c.body}</div>
                 </div>
               ))}
             </div>
@@ -308,58 +606,72 @@ export function StatementsView({
 function EditableNumericCell({
   value,
   label,
+  isEdited,
   className,
   onSelect,
   onCommit,
 }: {
   value: number;
   label: string;
+  isEdited: boolean;
   className: string;
   onSelect: () => void;
   onCommit: (next: number) => void;
 }) {
   const [text, setText] = useState(String(value));
-  const [focused, setFocused] = useState(false);
+  const [editing, setEditing] = useState(false);
 
-  const displayed = focused ? text : String(value);
+  const displayed = editing ? text : String(value);
+
+  const commitText = () => {
+    setEditing(false);
+    const evaluated = evaluateCellShortcut(value, text);
+    if (evaluated !== null && Math.abs(evaluated - value) > 1e-6) {
+      onCommit(evaluated);
+    } else {
+      setText(String(value));
+    }
+  };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
+      e.currentTarget.blur();
+    } else if (e.key === 'Escape') {
+      setText(String(value));
+      setEditing(false);
       e.currentTarget.blur();
     }
   };
 
   return (
-    <td className={className}>
+    <td
+      className={className}
+      onDoubleClick={() => {
+        setEditing(true);
+        setText(String(value));
+        onSelect();
+      }}
+      title={isEdited ? 'Edited cell (hover Audit Trail to revert)' : 'Double-click or type math shortcuts like +10%, -5%, *1.15'}
+    >
+      {isEdited && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-0 w-0 h-0 border-t-[7px] border-t-indigo-500 border-l-[7px] border-l-transparent"
+        />
+      )}
       <input
         type="text"
-        inputMode="decimal"
         aria-label={label}
         value={displayed}
         onFocus={() => {
-          setFocused(true);
+          setEditing(true);
           setText(String(value));
           onSelect();
         }}
-        onBlur={() => {
-          setFocused(false);
-          const parsed = parseFloat(text.replace(/,/g, ''));
-          if (Number.isFinite(parsed) && parsed !== value) {
-            onCommit(parsed);
-          } else {
-            setText(String(value));
-          }
-        }}
-        onChange={(e) => {
-          const raw = e.target.value;
-          setText(raw);
-          const parsed = parseFloat(raw.replace(/,/g, ''));
-          if (Number.isFinite(parsed)) {
-            onCommit(parsed);
-          }
-        }}
+        onBlur={commitText}
+        onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
-        className="w-full h-full bg-transparent border-0 text-right px-2.5 py-1.5 text-inherit font-inherit num focus:outline-none"
+        className="w-full h-full bg-transparent border-0 text-right px-2.5 py-1.5 text-inherit font-inherit num font-mono tabular-nums focus:outline-none"
       />
     </td>
   );

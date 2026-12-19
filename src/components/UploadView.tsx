@@ -104,12 +104,56 @@ export function UploadView({ onComplete }: UploadViewProps) {
     }
   };
 
+  const activeStep = running ? (progress < 35 ? 1 : progress < 78 ? 2 : 3) : selectedNames.length > 0 && progress === 100 ? 3 : 1;
+
+  const steps = [
+    { num: 1, title: 'Upload File', desc: 'Drop .csv, .xlsx, or .pdf' },
+    { num: 2, title: 'Auto-Map Line Items', desc: 'P&L / Balance Sheet / Cash Flow' },
+    { num: 3, title: 'Tie-Check & Load', desc: 'Assets = Liabilities + Equity' },
+  ];
+
   return (
     <div>
-      <h2>Upload reports</h2>
+      <h2>Smart Statement Upload &amp; Mapping Wizard</h2>
       <p className="mut mt-1">
-        Upload annual reports (multi-year history), quarterly results, presentations, transcripts, or structured Excel/CSV statements.
+        Upload annual reports, quarterly results, or structured Excel/CSV statements. Line items auto-map to our linked 3-statement model with live balance-sheet tie-checking.
       </p>
+
+      {/* 3-Step Interactive Stepper */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 my-3.5" aria-label="Upload wizard steps">
+        {steps.map((s) => {
+          const isDone = running ? activeStep > s.num : progress === 100;
+          const isCurrent = activeStep === s.num;
+          return (
+            <div
+              key={s.num}
+              className={`rounded-lg border px-3.5 py-2.5 transition-all duration-200 flex items-center gap-3 ${
+                isCurrent
+                  ? 'border-[var(--mode-accent)] bg-[var(--mode-accent-soft)]'
+                  : isDone
+                    ? 'border-emerald-500/35 bg-emerald-500/8'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 ${
+                  isDone
+                    ? 'bg-emerald-500 text-white'
+                    : isCurrent
+                      ? 'bg-[var(--mode-accent)] text-white'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                }`}
+              >
+                {isDone ? '✓' : s.num}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">{s.title}</div>
+                <div className="text-[10.5px] text-[var(--text-muted)] truncate">{s.desc}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
       <div
         onDragOver={(e) => {
@@ -122,15 +166,22 @@ export function UploadView({ onComplete }: UploadViewProps) {
         }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        className={`border border-dashed rounded-[8px] p-8 text-center my-3 transition-colors ${
-          dragOver ? 'border-white bg-[#13131a]' : 'border-[#34343f] bg-[#07070a]'
+        className={`border border-dashed rounded-[10px] p-8 text-center my-3 transition-colors ${
+          dragOver
+            ? 'border-[var(--mode-accent)] bg-[var(--mode-accent-soft)]'
+            : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
         }`}
       >
-        <p className="m-0 mb-3 text-[#ecece9]">Drop PDF, Excel (.xlsx/.xls), or CSV statements here</p>
+        <p className="m-0 mb-1 text-[14px] font-medium text-[var(--text-primary)]">
+          Drop PDF, Excel (.xlsx/.xls), or CSV statements here
+        </p>
+        <p className="m-0 mb-4 text-[11.5px] text-[var(--text-muted)]">
+          Supports multi-year P&amp;L, Balance Sheet, and Cash Flow schedules · Private &amp; workspace-isolated
+        </p>
         <div className="flex flex-wrap justify-center gap-2">
           <button
             type="button"
-            className="btn pri"
+            className="btn pri btn-shimmer"
             onClick={() => inputRef.current?.click()}
             disabled={running}
           >
@@ -138,7 +189,7 @@ export function UploadView({ onComplete }: UploadViewProps) {
           </button>
           <button
             type="button"
-            className="btn"
+            className={`btn btn-ingest-fill ${running ? 'is-loading' : ''}`}
             onClick={() => processFiles([])}
             disabled={running}
           >
@@ -158,7 +209,7 @@ export function UploadView({ onComplete }: UploadViewProps) {
           }}
         />
         {selectedNames.length > 0 && (
-          <div className="mut mt-3 text-xs">Queue: {selectedNames.join(', ')}</div>
+          <div className="mut mt-3 text-xs font-mono">Queue: {selectedNames.join(', ')}</div>
         )}
       </div>
 
@@ -179,10 +230,10 @@ export function UploadView({ onComplete }: UploadViewProps) {
                   key={stage}
                   className={`stage-row flex items-center gap-2.5 py-0.5 text-xs ${state} ${
                     state === 'done'
-                      ? 'text-[#4fd18b]'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : state === 'run'
-                        ? 'text-[#ecece9]'
-                        : 'text-[#7d7d87]'
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)]'
                   }`}
                 >
                   <span className="stage-dot" />
@@ -198,13 +249,31 @@ export function UploadView({ onComplete }: UploadViewProps) {
       )}
 
       {errorMsg && (
-        <div className="panel pb mt-3 border-[#5a2520] text-[#ff6b5e]">
+        <div className="panel pb mt-3 border-rose-500/40 text-rose-600 dark:text-rose-400">
           {errorMsg}
         </div>
       )}
 
+      {/* Auto-Mapping Reference Matrix */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mt-4">
+        {[
+          { group: 'Income Statement (P&L)', items: ['Revenue / Net Sales → rev', 'COGS / Materials → mat', 'Employee Benefit → emp', 'Depreciation & Amort → da', 'Finance Costs → int'] },
+          { group: 'Balance Sheet (BS)', items: ['Net PP&E / Fixed Assets → ppe', 'Inventories → inv', 'Trade Receivables → rec', 'Total Borrowings → debt', 'Shareholders Equity → equity'] },
+          { group: 'Cash Flow & Tie-Check', items: ['Operating Cash Flow → cfo', 'Capital Expenditure → capex', 'Total Assets = L + E → chk', 'Unit Normalization → Cr / Mn'] },
+        ].map((card) => (
+          <div key={card.group} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[11.5px] font-semibold text-[var(--text-primary)] mb-1.5">{card.group}</div>
+            <ul className="space-y-1 text-[11px] font-mono text-[var(--text-secondary)]">
+              {card.items.map((item) => (
+                <li key={item} className="truncate">• {item}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+
       <p className="mut text-xs mt-3">
-        Excel/CSV spreadsheets with standard line-item labels parse directly on the server. PDF annual reports use server-side extraction when configured; otherwise the staged pipeline loads an illustrative sample company transparently. Looking up a public company on NSE/BSE or NYSE/NASDAQ? Use the top search bar with any custom timeline (3Y–10Y+) to load financials directly from live market filings.
+        Excel/CSV spreadsheets with standard line-item labels parse directly on the server. PDF annual reports run through server-side extraction when configured, verifying Balance Sheet tie-checks before loading into Statements.
       </p>
     </div>
   );

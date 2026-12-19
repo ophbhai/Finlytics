@@ -11,8 +11,15 @@ import {
 } from '../finance/engine.ts';
 import { HISTORICAL_YEARS, type CompanyProfile } from '../finance/types.ts';
 import { CHART_PALETTE, MultiLineChart } from './Charts.tsx';
+import { ForensicScorecard } from './ForensicScorecard.tsx';
 
-export function RatiosKpiView({ company }: { company: CompanyProfile }) {
+export function RatiosKpiView({
+  company,
+  onAskCopilot,
+}: {
+  company: CompanyProfile;
+  onAskCopilot?: (prompt: string) => void;
+}) {
   const years = company.years.length ? company.years : [...HISTORICAL_YEARS];
   const n = years.length - 1;
 
@@ -69,6 +76,8 @@ export function RatiosKpiView({ company }: { company: CompanyProfile }) {
           </div>
         ))}
       </div>
+
+      <ForensicScorecard company={company} onAskCopilot={onAskCopilot} />
 
       <div className="panel">
         <div className="ph">
@@ -376,58 +385,4 @@ export function ShareholdingView({ company }: { company: CompanyProfile }) {
   );
 }
 
-export function EarningsConcallView({
-  company,
-  onAskCopilot,
-}: {
-  company: CompanyProfile;
-  onAskCopilot: (q: string) => void;
-}) {
-  const prompts = [
-    `Summarise the last ${company.years.length} years of ${company.name} revenue growth and margin trajectory.`,
-    `What caused changes in ${company.name}'s operating expenses and EBITDA margins?`,
-    `Explain ${company.name}'s debt position, interest cover, and capital expenditure intensity.`,
-    `What are the key audit and earnings-quality risks in ${company.name}'s statements?`,
-  ];
-
-  return (
-    <div className="space-y-3">
-      <div>
-        <h2>Earnings & Concall Notes</h2>
-        <div className="text-xs text-[#8e8e9a] mt-0.5">
-          Guidance tracking, earnings transcript diligence & direct filing Q&A for {company.name}
-        </div>
-      </div>
-
-      <div className="panel pb space-y-2.5">
-        <div className="text-xs font-semibold text-white">One-Click Concall & Filing Queries</div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          {prompts.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onAskCopilot(p)}
-              className="text-left rounded-[6px] border border-[#24242f] bg-[#0b0b11] hover:border-white/45 px-3 py-2 text-xs text-[#e4e4e7] transition-colors cursor-pointer"
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="panel">
-        <div className="ph">Filing Context & Auditor Summary</div>
-        <div className="pb space-y-2 text-xs text-[#cbd5e1]">
-          {company.filings.map((f, i) => (
-            <div key={i} className="rounded-[5px] border border-[#1d1d24] bg-[#08080c] p-2.5">
-              <div className="font-semibold text-white">
-                {f.fiscalYear} · {f.docType}
-              </div>
-              <div className="text-[#a1a1aa] mt-1">{f.auditorSummary}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
+export { EarningsConcallView } from './EarningsConcallView.tsx';

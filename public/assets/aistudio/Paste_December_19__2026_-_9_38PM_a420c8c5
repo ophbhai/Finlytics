@@ -1,0 +1,700 @@
+diff --git a/.env.example b/.env.example
+index 7a550fe..afe00b5 100644
+--- a/.env.example
++++ b/.env.example
+@@ -1,9 +1,27 @@
+-# GEMINI_API_KEY: Required for Gemini AI API calls.
+-# AI Studio automatically injects this at runtime from user secrets.
+-# Users configure this via the Secrets panel in the AI Studio UI.
++# ── AI (Gemini is the only engine) ─────────────────────────────────────────
++# Required for Gemini. In AI Studio this is injected from the Secrets panel.
+ GEMINI_API_KEY="MY_GEMINI_API_KEY"
++# Optional. Quotes/whitespace are stripped; falls back to gemini-2.5-flash.
++GEMINI_MODEL="gemini-2.5-flash"
+ 
+-# APP_URL: The URL where this applet is hosted.
+-# AI Studio automatically injects this at runtime with the Cloud Run service URL.
+-# Used for self-referential links, OAuth callbacks, and API endpoints.
++# ── Security ───────────────────────────────────────────────────────────────
++# REQUIRED in production (min 16 chars). Encrypts any saved provider keys at rest.
++# Generate one with:  openssl rand -base64 32      Never commit the real value.
++ENCRYPTION_SECRET="CHANGE_ME_TO_A_LONG_RANDOM_STRING"
++
++# ── PostgreSQL (read by src/db/index.ts) ───────────────────────────────────
++SQL_HOST="localhost"
++SQL_USER="app_user"
++SQL_PASSWORD="CHANGE_ME"
++SQL_DB_NAME="finlytics"
++# Used only by drizzle-kit migrations (src/db/drizzle.config.ts)
++SQL_ADMIN_USER="admin_user"
++SQL_ADMIN_PASSWORD="CHANGE_ME"
++
++# ── Server ─────────────────────────────────────────────────────────────────
++PORT=3000
++# Set automatically by `npm start`; leave unset for local dev.
++# NODE_ENV=production
++
++# APP_URL: where this app is hosted (injected by AI Studio / Cloud Run).
+ APP_URL="MY_APP_URL"
+diff --git a/package.json b/package.json
+index cd5c711..e8a874e 100644
+--- a/package.json
++++ b/package.json
+@@ -6,10 +6,12 @@
+   "scripts": {
+     "dev": "tsx server.ts",
+     "build": "vite build",
+-    "start": "tsx server.ts",
++    "start": "NODE_ENV=production tsx server.ts",
+     "preview": "vite preview",
+     "clean": "rm -rf dist server.js",
+-    "lint": "tsc --noEmit"
++    "lint": "tsc --noEmit",
++    "test": "tsx --test \"src/**/*.test.ts\"",
++    "verify": "npm run lint && npm run test && npm run build"
+   },
+   "dependencies": {
+     "@google/genai": "^2.4.0",
+diff --git a/server.ts b/server.ts
+index 5cda40a..2c05961 100644
+--- a/server.ts
++++ b/server.ts
+@@ -21,6 +21,9 @@ import {
+   upsertAiConnectorInDb,
+ } from './src/db/repository.ts';
+ import { askGeminiAnalyst } from './src/server/gemini.ts';
++import { getGeminiModel } from './src/server/config.ts';
++import { isSafePublicHttpsUrl } from './src/server/ssrf.ts';
++import { rateLimit } from './src/middleware/rateLimit.ts';
+ import { runIngestionPipeline } from './src/server/ingestion.ts';
+ import { MANDATORY_OUTLOOK_DISCLAIMER } from './src/finance/analytics.ts';
+ import {
+@@ -40,29 +43,21 @@ const upload = multer({
+   limits: { fileSize: 20 * 1024 * 1024, files: 10 },
+ });
+ 
++app.disable('x-powered-by');
++// Behind Cloud Run / a load balancer the real client IP is in X-Forwarded-For (needed for rate limits).
++app.set('trust proxy', 1);
++app.use((_req, res, next) => {
++  res.setHeader('X-Content-Type-Options', 'nosniff');
++  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
++  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
++  next();
++});
+ app.use(express.json({ limit: '4mb' }));
+ 
+-function isSafeExternalHttpsUrl(rawUrl: string): boolean {
+-  try {
+-    const parsed = new URL(rawUrl);
+-    if (parsed.protocol !== 'https:') return false;
+-    const host = parsed.hostname.toLowerCase();
+-    if (
+-      host === 'localhost' ||
+-      host === '127.0.0.1' ||
+-      host === '::1' ||
+-      host === '169.254.169.254' ||
+-      host.startsWith('10.') ||
+-      host.startsWith('192.168.') ||
+-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+-    ) {
+-      return false;
+-    }
+-    return true;
+-  } catch {
+-    return false;
+-  }
+-}
++// Per-route quotas protect the Gemini key and upstream market feeds from anonymous abuse.
++const aiLimiter = rateLimit({ name: 'ai', windowMs: 60_000, max: 12, maxAuthed: 40 });
++const marketLimiter = rateLimit({ name: 'market', windowMs: 60_000, max: 30, maxAuthed: 90 });
++const uploadLimiter = rateLimit({ name: 'upload', windowMs: 60_000, max: 4, maxAuthed: 12 });
+ 
+ app.get('/api/health', (_req, res) => {
+   res.json({ ok: true, service: 'finsight-ai' });
+@@ -179,7 +174,7 @@ app.post('/api/companies/:id/exports', requireAuth, async (req: AuthRequest, res
+   }
+ });
+ 
+-app.post('/api/upload/extract', optionalAuth, upload.array('files', 10), async (req: AuthRequest, res) => {
++app.post('/api/upload/extract', optionalAuth, uploadLimiter, upload.array('files', 10), async (req: AuthRequest, res) => {
+   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+   res.setHeader('Cache-Control', 'no-cache');
+   res.setHeader('Connection', 'keep-alive');
+@@ -220,7 +215,7 @@ app.post('/api/upload/extract', optionalAuth, upload.array('files', 10), async (
+   }
+ });
+ 
+-app.get('/api/market/search', optionalAuth, async (req: AuthRequest, res) => {
++app.get('/api/market/search', optionalAuth, marketLimiter, async (req: AuthRequest, res) => {
+   try {
+     const q = String(req.query['q'] ?? '').trim();
+     const rawMarket = String(req.query['market'] ?? 'ALL').toUpperCase();
+@@ -241,7 +236,7 @@ app.get('/api/market/search', optionalAuth, async (req: AuthRequest, res) => {
+   }
+ });
+ 
+-app.post('/api/market/load', optionalAuth, async (req: AuthRequest, res) => {
++app.post('/api/market/load', optionalAuth, marketLimiter, async (req: AuthRequest, res) => {
+   try {
+     const { query, ticker, symbol, name, sector, exchange, market, timeline } = req.body ?? {};
+     const safeTicker = typeof ticker === 'string' ? ticker.trim() : '';
+@@ -309,7 +304,7 @@ app.post('/api/market/load', optionalAuth, async (req: AuthRequest, res) => {
+   }
+ });
+ 
+-app.get('/api/market/fx', async (_req, res) => {
++app.get('/api/market/fx', marketLimiter, async (_req, res) => {
+   try {
+     const rates = await fetchLiveFxAndRates();
+     res.json(rates);
+@@ -318,7 +313,7 @@ app.get('/api/market/fx', async (_req, res) => {
+   }
+ });
+ 
+-app.get('/api/market/wacc-inputs', async (req, res) => {
++app.get('/api/market/wacc-inputs', marketLimiter, async (req, res) => {
+   try {
+     const ticker = String(req.query.ticker ?? '').trim();
+     const symbol = typeof req.query.symbol === 'string' ? req.query.symbol.trim() : undefined;
+@@ -334,7 +329,7 @@ app.get('/api/market/wacc-inputs', async (req, res) => {
+   }
+ });
+ 
+-app.post('/api/market/peers', optionalAuth, async (req: AuthRequest, res) => {
++app.post('/api/market/peers', optionalAuth, marketLimiter, async (req: AuthRequest, res) => {
+   try {
+     const { ticker, symbol, sector, market, maxPeers, includeCrossBorder, timeline } = req.body ?? {};
+     const safeTicker = typeof ticker === 'string' ? ticker.trim() : '';
+@@ -359,7 +354,7 @@ app.post('/api/market/peers', optionalAuth, async (req: AuthRequest, res) => {
+   }
+ });
+ 
+-app.get('/api/market/snapshot', async (req, res) => {
++app.get('/api/market/snapshot', marketLimiter, async (req, res) => {
+   try {
+     const ticker = String(req.query['ticker'] ?? '').trim();
+     const symbol = typeof req.query['symbol'] === 'string' ? req.query['symbol'].trim() : undefined;
+@@ -382,7 +377,7 @@ app.get('/api/market/snapshot', async (req, res) => {
+     });
+     res.json(snapshot);
+   } catch (error) {
+-    res.status(404).json({
++    res.status(502).json({
+       error: error instanceof Error ? error.message : 'Live snapshot feed unavailable',
+     });
+   }
+@@ -404,7 +399,7 @@ app.post('/api/ai/connectors', requireAuth, async (req: AuthRequest, res) => {
+       res.status(400).json({ error: 'Provider and API key are required' });
+       return;
+     }
+-    if (customEndpoint && !isSafeExternalHttpsUrl(String(customEndpoint))) {
++    if (customEndpoint && !(await isSafePublicHttpsUrl(String(customEndpoint)))) {
+       res.status(400).json({ error: 'Custom endpoint must be a public HTTPS URL' });
+       return;
+     }
+@@ -422,7 +417,7 @@ app.post('/api/ai/connectors', requireAuth, async (req: AuthRequest, res) => {
+   }
+ });
+ 
+-app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
++app.post('/api/copilot/ask', optionalAuth, aiLimiter, async (req: AuthRequest, res) => {
+   try {
+     const { question, provider = 'gemini', companyName, inputs, sourcePages, assumptions, context } = req.body ?? {};
+     if (typeof question !== 'string' || !question.trim()) {
+@@ -443,7 +438,7 @@ app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
+           companyName: safeName,
+           ...(typeof context === 'object' && context ? context : { inputs: safeInputs, sourcePages: safePages, assumptions: safeAssumptions }),
+         });
+-        res.json({ answer, source: 'gemini-4-hydrogen' });
++        res.json({ answer, source: getGeminiModel() });
+         return;
+       } catch (err) {
+         const code = err instanceof Error ? err.message : 'ERROR';
+@@ -469,6 +464,8 @@ app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
+           if (provider === 'claude') {
+             const resp = await fetch('https://api.anthropic.com/v1/messages', {
+               method: 'POST',
++              redirect: 'error',
++              signal: AbortSignal.timeout(25_000),
+               headers: {
+                 'x-api-key': creds.apiKey,
+                 'anthropic-version': '2023-06-01',
+@@ -489,13 +486,15 @@ app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
+                 return;
+               }
+             }
+-          } else if (provider === 'gpt' || (provider === 'cus' && creds.customEndpoint && isSafeExternalHttpsUrl(creds.customEndpoint))) {
++          } else if (provider === 'gpt' || (provider === 'cus' && creds.customEndpoint && (await isSafePublicHttpsUrl(creds.customEndpoint)))) {
+             const targetUrl =
+               provider === 'gpt'
+                 ? 'https://api.openai.com/v1/chat/completions'
+                 : creds.customEndpoint!;
+             const resp = await fetch(targetUrl, {
+               method: 'POST',
++              redirect: 'error',
++              signal: AbortSignal.timeout(25_000),
+               headers: {
+                 Authorization: `Bearer ${creds.apiKey}`,
+                 'Content-Type': 'application/json',
+@@ -535,7 +534,7 @@ app.post('/api/copilot/ask', optionalAuth, async (req: AuthRequest, res) => {
+   }
+ });
+ 
+-app.post('/api/copilot/outlook', optionalAuth, async (req: AuthRequest, res) => {
++app.post('/api/copilot/outlook', optionalAuth, aiLimiter, async (req: AuthRequest, res) => {
+   try {
+     const { companyName, ticker, outlookContext } = req.body ?? {};
+     const safeName = typeof companyName === 'string' && companyName.trim() ? companyName.trim() : 'Company';
+@@ -552,7 +551,7 @@ app.post('/api/copilot/outlook', optionalAuth, async (req: AuthRequest, res) =>
+       });
+       res.json({
+         narrative: `${text}\n\n${MANDATORY_OUTLOOK_DISCLAIMER}`,
+-        source: 'gemini-4-hydrogen',
++        source: getGeminiModel(),
+       });
+     } catch {
+       res.json({
+@@ -588,4 +587,11 @@ async function startServer() {
+   });
+ }
+ 
+-startServer();
++process.on('unhandledRejection', (reason) => {
++  console.error('Unhandled promise rejection:', reason);
++});
++
++startServer().catch((error) => {
++  console.error('Failed to start server:', error);
++  process.exit(1);
++});
+diff --git a/src/middleware/rateLimit.test.ts b/src/middleware/rateLimit.test.ts
+new file mode 100644
+index 0000000..658190b
+--- /dev/null
++++ b/src/middleware/rateLimit.test.ts
+@@ -0,0 +1,36 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { rateLimit } from './rateLimit.ts';
++
++function run(limiter: ReturnType<typeof rateLimit>, ip: string, uid?: string) {
++  const headers: Record<string, string> = {};
++  let status = 200;
++  let nexted = false;
++  const req = { ip, user: uid ? { uid } : undefined } as never;
++  const res = {
++    setHeader: (k: string, v: string) => { headers[k] = v; },
++    status: (c: number) => { status = c; return { json: () => undefined }; },
++  } as never;
++  limiter(req, res, () => { nexted = true; });
++  return { status, nexted, headers };
++}
++
++test('anonymous callers are limited per IP and recover after the window', async () => {
++  const limiter = rateLimit({ name: 't1', windowMs: 80, max: 2 });
++  assert.ok(run(limiter, '1.1.1.1').nexted);
++  assert.ok(run(limiter, '1.1.1.1').nexted);
++  const blocked = run(limiter, '1.1.1.1');
++  assert.equal(blocked.nexted, false);
++  assert.equal(blocked.status, 429);
++  assert.ok(Number(blocked.headers['Retry-After']) >= 1);
++  assert.ok(run(limiter, '2.2.2.2').nexted, 'other IPs unaffected');
++  await new Promise((r) => setTimeout(r, 100));
++  assert.ok(run(limiter, '1.1.1.1').nexted, 'window reset');
++});
++
++test('signed-in users get a larger, separate quota', () => {
++  const limiter = rateLimit({ name: 't2', windowMs: 5000, max: 1, maxAuthed: 3 });
++  for (let i = 0; i < 3; i += 1) assert.ok(run(limiter, '3.3.3.3', 'uid-1').nexted);
++  assert.equal(run(limiter, '3.3.3.3', 'uid-1').status, 429);
++  assert.ok(run(limiter, '3.3.3.3').nexted, 'anon bucket independent of uid bucket');
++});
+diff --git a/src/middleware/rateLimit.ts b/src/middleware/rateLimit.ts
+new file mode 100644
+index 0000000..4d7034a
+--- /dev/null
++++ b/src/middleware/rateLimit.ts
+@@ -0,0 +1,64 @@
++import type { NextFunction, Request, Response } from 'express';
++import type { AuthRequest } from './auth.ts';
++
++interface Bucket {
++  count: number;
++  resetAt: number;
++}
++
++export interface RateLimitOptions {
++  /** Unique name so different routes keep separate counters. */
++  name: string;
++  windowMs: number;
++  /** Allowed requests per window for anonymous callers (keyed by IP). */
++  max: number;
++  /** Allowed requests per window for signed-in users (keyed by uid). Defaults to max × 3. */
++  maxAuthed?: number;
++}
++
++const buckets = new Map<string, Bucket>();
++
++// Drop expired buckets so the map cannot grow without bound.
++setInterval(() => {
++  const now = Date.now();
++  for (const [key, bucket] of buckets) {
++    if (bucket.resetAt <= now) buckets.delete(key);
++  }
++}, 60_000).unref();
++
++/**
++ * Small dependency-free fixed-window limiter. Place it AFTER optionalAuth so signed-in
++ * users get their own, higher quota. In-memory, so it is per-instance: swap for Redis
++ * if you ever run more than one server instance.
++ */
++export function rateLimit(options: RateLimitOptions) {
++  const maxAuthed = options.maxAuthed ?? options.max * 3;
++  return (req: Request, res: Response, next: NextFunction): void => {
++    const uid = (req as AuthRequest).user?.uid;
++    const identity = uid ? `u:${uid}` : `ip:${req.ip ?? 'unknown'}`;
++    const limit = uid ? maxAuthed : options.max;
++    const key = `${options.name}|${identity}`;
++    const now = Date.now();
++
++    let bucket = buckets.get(key);
++    if (!bucket || bucket.resetAt <= now) {
++      bucket = { count: 0, resetAt: now + options.windowMs };
++      buckets.set(key, bucket);
++    }
++    bucket.count += 1;
++
++    const remaining = Math.max(0, limit - bucket.count);
++    res.setHeader('X-RateLimit-Limit', String(limit));
++    res.setHeader('X-RateLimit-Remaining', String(remaining));
++
++    if (bucket.count > limit) {
++      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
++      res.setHeader('Retry-After', String(retryAfter));
++      res.status(429).json({
++        error: `Too many requests. Please wait ${retryAfter}s and try again.`,
++      });
++      return;
++    }
++    next();
++  };
++}
+diff --git a/src/server/config.test.ts b/src/server/config.test.ts
+new file mode 100644
+index 0000000..bb6b2c7
+--- /dev/null
++++ b/src/server/config.test.ts
+@@ -0,0 +1,24 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { DEFAULT_GEMINI_MODEL, getGeminiModel, sanitizeEnvValue } from './config.ts';
++
++test('sanitizeEnvValue strips quotes and whitespace', () => {
++  assert.equal(sanitizeEnvValue('  "gemini-2.5-flash"  '), 'gemini-2.5-flash');
++  assert.equal(sanitizeEnvValue("'abc'"), 'abc');
++  assert.equal(sanitizeEnvValue(undefined), '');
++});
++
++test('getGeminiModel falls back to the default for empty or malformed values', () => {
++  const prev = process.env['GEMINI_MODEL'];
++  try {
++    delete process.env['GEMINI_MODEL'];
++    assert.equal(getGeminiModel(), DEFAULT_GEMINI_MODEL);
++    process.env['GEMINI_MODEL'] = ' "gemini-2.5-pro" ';
++    assert.equal(getGeminiModel(), 'gemini-2.5-pro');
++    process.env['GEMINI_MODEL'] = 'bad model; drop table';
++    assert.equal(getGeminiModel(), DEFAULT_GEMINI_MODEL);
++  } finally {
++    if (prev === undefined) delete process.env['GEMINI_MODEL'];
++    else process.env['GEMINI_MODEL'] = prev;
++  }
++});
+diff --git a/src/server/config.ts b/src/server/config.ts
+new file mode 100644
+index 0000000..5a3eb36
+--- /dev/null
++++ b/src/server/config.ts
+@@ -0,0 +1,19 @@
++/**
++ * Central, sanitised runtime configuration. Never put secrets in this file —
++ * everything is read from process.env at call time.
++ */
++
++export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
++
++/** Strip surrounding quotes/whitespace that hosting dashboards and .env files often add. */
++export function sanitizeEnvValue(value: string | undefined): string {
++  return (value ?? '').trim().replace(/^['"`]+|['"`]+$/g, '').trim();
++}
++
++const MODEL_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/i;
++
++/** GEMINI_MODEL with quotes stripped; falls back to the default when empty or malformed. */
++export function getGeminiModel(): string {
++  const raw = sanitizeEnvValue(process.env['GEMINI_MODEL']);
++  return MODEL_NAME_PATTERN.test(raw) ? raw : DEFAULT_GEMINI_MODEL;
++}
+diff --git a/src/server/crypto.ts b/src/server/crypto.ts
+index b64d500..fb4455a 100644
+--- a/src/server/crypto.ts
++++ b/src/server/crypto.ts
+@@ -7,7 +7,14 @@ function getEncryptionKey(): Buffer {
+   if (envSecret && envSecret.length >= 16) {
+     return crypto.createHash('sha256').update(envSecret).digest();
+   }
++  if (process.env['NODE_ENV'] === 'production') {
++    // A random per-process key would make every saved connector key undecryptable after a restart.
++    throw new Error('ENCRYPTION_SECRET (min 16 characters) must be set in production.');
++  }
+   if (!fallbackSecret) {
++    console.warn(
++      '[crypto] ENCRYPTION_SECRET is not set; using an ephemeral key. Saved provider keys will be unreadable after restart.',
++    );
+     fallbackSecret = crypto.randomBytes(32);
+   }
+   return fallbackSecret;
+diff --git a/src/server/gemini.ts b/src/server/gemini.ts
+index e7cfa5a..2516ba6 100644
+--- a/src/server/gemini.ts
++++ b/src/server/gemini.ts
+@@ -1,4 +1,5 @@
+ import { GoogleGenAI } from '@google/genai';
++import { getGeminiModel } from './config.ts';
+ 
+ export function createGeminiClient(): GoogleGenAI | null {
+   const apiKey = process.env['GEMINI_API_KEY'];
+@@ -25,7 +26,7 @@ export async function askGeminiAnalyst(
+     'If the provided data cannot answer a question (for example, qualitative notes not yet parsed), state clearly what is missing without inventing numbers. Keep answers concise and dense.';
+ 
+   const interaction = await ai.interactions.create({
+-    model: 'gemini-4-hydrogen',
++    model: getGeminiModel(),
+     system_instruction: systemInstruction,
+     input: `FINANCIAL CONTEXT:\n${JSON.stringify(contextPayload)}\n\nQUESTION:\n${question}`,
+     store: false,
+@@ -70,7 +71,7 @@ export async function extractPdfWithGemini(
+     'Never invent numbers; use 0 only if explicitly zero or absent.';
+ 
+   const interaction = await ai.interactions.create({
+-    model: 'gemini-4-hydrogen',
++    model: getGeminiModel(),
+     input: [
+       {
+         type: 'document',
+diff --git a/src/server/marketSearch.ts b/src/server/marketSearch.ts
+index d429c10..5b0e8e5 100644
+--- a/src/server/marketSearch.ts
++++ b/src/server/marketSearch.ts
+@@ -1,3 +1,4 @@
++import { getGeminiModel } from './config.ts';
+ import {
+   DEFAULT_ASSUMPTIONS,
+   computeCapmWacc,
+@@ -1403,7 +1404,7 @@ export async function searchListedCompanies(
+     'Include up to 6 real matching companies (exact ticker matches first). Do not invent companies.';
+ 
+   const interaction = await ai.interactions.create({
+-    model: 'gemini-4-hydrogen',
++    model: getGeminiModel(),
+     input: prompt,
+     tools: [{ type: 'google_search' }],
+     store: false,
+@@ -1415,7 +1416,7 @@ export async function searchListedCompanies(
+ 
+   if (!parsed?.candidates) {
+     const structInteraction = await ai.interactions.create({
+-      model: 'gemini-4-hydrogen',
++      model: getGeminiModel(),
+       input: `Convert these search findings into valid JSON with key "candidates":\n\n${rawText}`,
+       response_format: {
+         type: 'text',
+@@ -1661,7 +1662,7 @@ export async function fetchWebCompanyFinancials(params: {
+     `Report ALL figures in ${unitSpec}. Return ONLY valid JSON with name, ticker, market, exchange, currentPrice, sharesOutstanding, years, values, and sourcePages.`;
+ 
+   const interaction = await ai.interactions.create({
+-    model: 'gemini-4-hydrogen',
++    model: getGeminiModel(),
+     input: prompt,
+     tools: [{ type: 'google_search' }],
+     store: false,
+diff --git a/src/server/ssrf.test.ts b/src/server/ssrf.test.ts
+new file mode 100644
+index 0000000..351213a
+--- /dev/null
++++ b/src/server/ssrf.test.ts
+@@ -0,0 +1,46 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { isPrivateIp, isSafePublicHttpsUrl, precheckPublicHttpsUrl } from './ssrf.ts';
++
++test('blocks every bypass the old string-based guard allowed', async () => {
++  const mustBlock = [
++    'https://127.0.0.1/x',
++    'https://[::1]/x',
++    'https://0.0.0.0/x',
++    'https://127.0.0.2/x',
++    'https://[::ffff:127.0.0.1]/x',
++    'https://[::ffff:7f00:1]/x',
++    'https://100.64.0.1/x',
++    'https://169.254.169.254/x',
++    'https://169.254.170.2/x',
++    'https://metadata.google.internal/x',
++    'https://printer.local/x',
++    'https://localhost/x',
++    'https://intranet/x',
++    'https://[fd00::1]/x',
++    'https://[fe80::1]/x',
++    'https://[64:ff9b::7f00:1]/x',
++    'http://example.com/x',
++    'https://user:pass@example.com/x',
++    'https://example.com:8080/x',
++    'not a url',
++  ];
++  for (const url of mustBlock) {
++    assert.equal(await isSafePublicHttpsUrl(url), false, `should block ${url}`);
++  }
++});
++
++test('allows public IP literals and normal public hostnames at the pre-check stage', () => {
++  assert.ok(precheckPublicHttpsUrl('https://8.8.8.8/v1'));
++  assert.ok(precheckPublicHttpsUrl('https://[2606:4700:4700::1111]/v1'));
++  assert.ok(precheckPublicHttpsUrl('https://api.openai.com/v1/chat/completions'));
++});
++
++test('isPrivateIp classifies ranges correctly', () => {
++  for (const ip of ['10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '127.0.0.1', '0.0.0.0', '::', '::1', '224.0.0.1']) {
++    assert.equal(isPrivateIp(ip), true, ip);
++  }
++  for (const ip of ['8.8.8.8', '1.1.1.1', '172.32.0.1', '2606:4700:4700::1111']) {
++    assert.equal(isPrivateIp(ip), false, ip);
++  }
++});
+diff --git a/src/server/ssrf.ts b/src/server/ssrf.ts
+new file mode 100644
+index 0000000..dcc0db4
+--- /dev/null
++++ b/src/server/ssrf.ts
+@@ -0,0 +1,122 @@
++import dns from 'node:dns/promises';
++import net from 'node:net';
++
++function ipv4ToParts(ip: string): number[] | null {
++  const parts = ip.split('.').map((p) => Number(p));
++  return parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
++    ? parts
++    : null;
++}
++
++function isPrivateIpv4(ip: string): boolean {
++  const p = ipv4ToParts(ip);
++  if (!p) return true; // unparseable → treat as unsafe
++  const [a, b, c] = p;
++  return (
++    a === 0 || // "this" network
++    a === 10 ||
++    (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
++    a === 127 || // loopback
++    (a === 169 && b === 254) || // link-local incl. cloud metadata
++    (a === 172 && b >= 16 && b <= 31) ||
++    (a === 192 && b === 0 && c === 0) ||
++    (a === 192 && b === 168) ||
++    (a === 198 && (b === 18 || b === 19)) || // benchmarking
++    a >= 224 // multicast + reserved + broadcast
++  );
++}
++
++/** Expand any IPv6 text form (incl. "::" and a dotted IPv4 tail) into eight 16-bit groups. */
++function expandIpv6(ip: string): number[] | null {
++  let text = ip.toLowerCase();
++  const zone = text.indexOf('%');
++  if (zone >= 0) text = text.slice(0, zone);
++
++  const lastColon = text.lastIndexOf(':');
++  const tail = text.slice(lastColon + 1);
++  if (tail.includes('.')) {
++    const v4 = ipv4ToParts(tail);
++    if (!v4) return null;
++    text = `${text.slice(0, lastColon + 1)}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`;
++  }
++
++  const halves = text.split('::');
++  if (halves.length > 2) return null;
++  const head = halves[0] ? halves[0].split(':') : [];
++  const rest = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
++  const missing = 8 - head.length - rest.length;
++  if ((halves.length === 1 && head.length !== 8) || missing < 0) return null;
++  const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...rest];
++  if (groups.length !== 8) return null;
++  const nums = groups.map((g) => parseInt(g, 16));
++  return nums.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? nums : null;
++}
++
++function isPrivateIpv6(ip: string): boolean {
++  const g = expandIpv6(ip);
++  if (!g) return true;
++  const allZeroHead = g.slice(0, 5).every((n) => n === 0);
++  if (g.every((n) => n === 0)) return true; // ::
++  if (allZeroHead && g[5] === 0 && g[6] === 0 && g[7] === 1) return true; // ::1
++  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible → judge by embedded IPv4
++  if (allZeroHead && (g[5] === 0xffff || g[5] === 0)) {
++    return isPrivateIpv4(`${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`);
++  }
++  // NAT64 64:ff9b::/96
++  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((n) => n === 0)) {
++    return isPrivateIpv4(`${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`);
++  }
++  return (
++    (g[0] & 0xfe00) === 0xfc00 || // unique local fc00::/7
++    (g[0] & 0xffc0) === 0xfe80 || // link-local fe80::/10
++    (g[0] & 0xff00) === 0xff00 || // multicast
++    (g[0] === 0x2001 && g[1] === 0x0db8) // documentation
++  );
++}
++
++export function isPrivateIp(ip: string): boolean {
++  const family = net.isIP(ip);
++  if (family === 4) return isPrivateIpv4(ip);
++  if (family === 6) return isPrivateIpv6(ip);
++  return true;
++}
++
++const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.intranet', '.lan', '.home', '.corp'];
++
++/** Synchronous checks that need no DNS: scheme, credentials, port, IP literals, reserved names. */
++export function precheckPublicHttpsUrl(rawUrl: string): URL | null {
++  let parsed: URL;
++  try {
++    parsed = new URL(rawUrl);
++  } catch {
++    return null;
++  }
++  if (parsed.protocol !== 'https:') return null;
++  if (parsed.username || parsed.password) return null;
++  if (parsed.port && parsed.port !== '443') return null;
++
++  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
++  if (!host) return null;
++  if (net.isIP(host)) return isPrivateIp(host) ? null : parsed;
++  if (host === 'localhost' || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) return null;
++  if (!host.includes('.')) return null; // bare intranet names
++  return parsed;
++}
++
++/**
++ * True only for https URLs whose hostname resolves exclusively to public addresses.
++ * Callers must ALSO disable redirects on the outgoing fetch (redirect: 'error'), because a
++ * public host can 302 to an internal one, and DNS can change between check and use.
++ */
++export async function isSafePublicHttpsUrl(rawUrl: string): Promise<boolean> {
++  const parsed = precheckPublicHttpsUrl(rawUrl);
++  if (!parsed) return false;
++  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
++  if (net.isIP(host)) return true;
++  try {
++    const addrs = await dns.lookup(host, { all: true, verbatim: true });
++    return addrs.length > 0 && addrs.every((a) => !isPrivateIp(a.address));
++  } catch {
++    return false;
++  }
++}

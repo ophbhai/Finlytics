@@ -105,24 +105,33 @@ export function MarketSnapshotStrip({
   return (
     <section
       aria-label="Market Snapshot Strip"
-      className="mb-3 rounded-[6px] border border-[#222532] bg-[#090a0f] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+      className="panel mb-3 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
     >
       {/* Left: Ticker, Latest Price, Day Change & Feed Indicator */}
       <div className="flex flex-wrap items-center gap-3 min-w-0">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-white tracking-tight num">
+            <span className="text-xs font-semibold tracking-tight num" style={{ color: 'var(--tx-strong)' }}>
               {company.ticker}
             </span>
-            <span className="text-[11px] text-[#8e8e9a]">
-              {company.exchange ?? (company.market === 'US' ? 'NASDAQ/NYSE' : 'NSE/BSE')}
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {company.exchange || (company.market === 'US' ? 'NASDAQ/NYSE' : 'NSE/BSE')}
             </span>
             <span
-              className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded border ${
+              className={`text-[10.5px] font-medium px-2 py-0.5 rounded-full border ${
                 snapshot.isLiveFeed
-                  ? 'border-[#1d4e3e] bg-[#0b1f18] text-[#6ee7b7]'
-                  : 'border-[#2c3347] bg-[#101420] text-[#9fb0ce]'
+                  ? 'delta-pill-pos'
+                  : ''
               }`}
+              style={
+                snapshot.isLiveFeed
+                  ? undefined
+                  : {
+                      borderColor: 'var(--border-strong)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
             >
               {loadingFeed
                 ? 'Refreshing feed…'
@@ -133,14 +142,14 @@ export function MarketSnapshotStrip({
           </div>
 
           <div className="flex items-baseline gap-2 mt-1 flex-wrap">
-            <span className="text-[19px] font-semibold text-white num leading-none">
+            <span className="text-[19px] font-semibold num leading-none" style={{ color: 'var(--tx-strong)' }}>
               {sym}
               {snapshot.price.toLocaleString(company.currency === 'INR' ? 'en-IN' : 'en-US', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}
             </span>
-            <span className={`text-xs font-medium num ${isUp ? 'up' : 'dn'}`}>
+            <span className={`num ${isUp ? 'delta-pill-pos' : 'delta-pill-neg'}`}>
               {isUp ? '+' : ''}
               {snapshot.changeAbs.toFixed(2)} ({isUp ? '+' : ''}
               {snapshot.changePct.toFixed(2)}% · {range})
@@ -149,7 +158,10 @@ export function MarketSnapshotStrip({
         </div>
 
         {/* Sparkline + 1D / 1M / 1Y Toggle */}
-        <div className="flex items-center gap-2.5 pl-0 sm:pl-2 sm:border-l border-[#1f222d]">
+        <div
+          className="flex items-center gap-2.5 pl-0 sm:pl-3 sm:border-l"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
           <svg
             width={w}
             height={h}
@@ -193,24 +205,24 @@ export function MarketSnapshotStrip({
       {/* Right: Key Multiples & 52W Range */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-[#7c7c88]">Market Cap</div>
-          <div className="num text-[#f4f4f6] font-medium">
+          <div className="text-[10px] uppercase tracking-[0.06em]" style={{ color: 'var(--text-muted)' }}>Market Cap</div>
+          <div className="num font-medium" style={{ color: 'var(--tx-strong)' }}>
             {multiples.marketCap > 0
               ? `${sym}${formatNumber(multiples.marketCap, company.currency)} ${unitShort}`
               : '–'}
           </div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-[#7c7c88]">P/E Ratio</div>
-          <div className="num text-[#f4f4f6] font-medium">{formatMultiple(multiples.peRatio)}</div>
+          <div className="text-[10px] uppercase tracking-[0.06em]" style={{ color: 'var(--text-muted)' }}>P/E Ratio</div>
+          <div className="num font-medium" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.peRatio)}</div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-[#7c7c88]">EV/EBITDA</div>
-          <div className="num text-[#f4f4f6] font-medium">{formatMultiple(multiples.evToEbitda)}</div>
+          <div className="text-[10px] uppercase tracking-[0.06em]" style={{ color: 'var(--text-muted)' }}>EV/EBITDA</div>
+          <div className="num font-medium" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.evToEbitda)}</div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-[#7c7c88]">52W H / L</div>
-          <div className="num text-[#f4f4f6] font-medium">
+          <div className="text-[10px] uppercase tracking-[0.06em]" style={{ color: 'var(--text-muted)' }}>52W H / L</div>
+          <div className="num font-medium" style={{ color: 'var(--tx-strong)' }}>
             {sym}
             {formatNumber(snapshot.high52w, company.currency)} / {sym}
             {formatNumber(snapshot.low52w, company.currency)}

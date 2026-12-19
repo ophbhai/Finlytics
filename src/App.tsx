@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, ShieldAlert, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, FileSpreadsheet, Keyboard, Search, ShieldAlert, Upload } from 'lucide-react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   SCENARIO_LABELS,
@@ -56,6 +56,13 @@ import { SidebarNav } from './components/SidebarNav.tsx';
 import { MarketSnapshotStrip } from './components/MarketSnapshotStrip.tsx';
 import { OutlookView } from './components/OutlookView.tsx';
 import { ThemeSliderToggle } from './components/ThemeSliderToggle.tsx';
+import { ToastStack, type ToastItem, type ToastTone } from './components/ToastStack.tsx';
+import { GlobalCommandPalette } from './components/GlobalCommandPalette.tsx';
+import { ExportStudioModal } from './components/ExportStudioModal.tsx';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal.tsx';
+import { WalkthroughTour, TOUR_STORAGE_KEY } from './components/WalkthroughTour.tsx';
+import type { PaletteItem } from './components/commandPaletteHelpers.ts';
+import type { DealRoomConfig } from './components/TeamDealRoomModal.tsx';
 import {
   applyProposedChangesToInputs,
   computeAuditStatus,
@@ -95,11 +102,19 @@ const LS_PLAN_KEY = 'finlytics_plan_v1';
 const LS_THEME_KEY = 'finlytics_theme_v1';
 const LS_COMPANY_ACTIVE_KEY = 'finlytics_company_mode_active_v1';
 const LS_ANALYST_ACTIVE_KEY = 'finlytics_analyst_mode_active_v1';
+const LS_SIDEBAR_COLLAPSED_KEY = 'finlytics_sidebar_collapsed_v1';
+const LS_DEAL_ROOM_KEY = 'finlytics_deal_room_v1';
+const SS_NOTICE_DISMISSED_KEY = 'finlytics_notice_dismissed_v1';
 
 function readInitialTheme(): 'dark' | 'light' {
   if (typeof window === 'undefined') return 'dark';
   const saved = window.localStorage.getItem(LS_THEME_KEY);
   return saved === 'light' ? 'light' : 'dark';
+}
+
+function readInitialSidebarCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.localStorage.getItem(LS_SIDEBAR_COLLAPSED_KEY) === '1';
 }
 
 function readInitialPlan(): PlanTier {
@@ -201,6 +216,7 @@ function readInitialWatchlist(): string[] {
 export default function App() {
   const [userSettings, setUserSettings] = useState<UserSettings>(() => readInitialSettings());
   const [theme, setTheme] = useState<'dark' | 'light'>(() => readInitialTheme());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readInitialSidebarCollapsed());
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<PlanTier>(() => readInitialPlan());
   const [mode, setMode] = useState<AppMode>(() => readInitialMode(readInitialSettings().defaultMode));
@@ -244,8 +260,25 @@ export default function App() {
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  const [noticeDismissed, setNoticeDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(SS_NOTICE_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [exportStudioOpen, setExportStudioOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const gChordRef = useRef<boolean>(false);
+  const gChordTimerRef = useRef<number | null>(null);
 
   const [companyChatMessages, setCompanyChatMessages] = useState<ChatMessage[]>(INITIAL_COMPANY_CHAT);
   const [analystChatMessages, setAnalystChatMessages] = useState<ChatMessage[]>(INITIAL_ANALYST_CHAT);
@@ -257,16 +290,77 @@ export default function App() {
   const [dismissedBriefKeys, setDismissedBriefKeys] = useState<Record<string, boolean>>({});
   const syncedBriefChatKeysRef = useRef<Set<string>>(new Set());
   const autoBriefTriggeredRef = useRef<Set<string>>(new Set());
-  const copilotInputRef = useRef<HTMLInputElement | null>(null);
+  const copilotInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [geminiPulse, setGeminiPulse] = useState(false);
   const [scrollTargetMessageId, setScrollTargetMessageId] = useState<string | null>(null);
   const pulseTimerRef = useRef<number | null>(null);
 
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (
+      tone: ToastTone,
+      title: string,
+      description?: string,
+      actionLabel?: string,
+      onAction?: () => void,
+    ) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => {
+        const next = [...prev, { id, tone, title, description, actionLabel, onAction }];
+        return next.length > 3 ? next.slice(next.length - 3) : next;
+      });
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3500);
+      toastTimersRef.current.set(id, timer);
+    },
+    [],
+  );
+
+  const showWorkspaceNotice = useCallback((msg: string | null) => {
+    setWorkspaceNotice(msg);
+    if (msg !== null) {
+      setNoticeDismissed(false);
+      try {
+        window.sessionStorage.removeItem(SS_NOTICE_DISMISSED_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  const dismissWorkspaceNotice = useCallback(() => {
+    setWorkspaceNotice(null);
+    setNoticeDismissed(true);
+    try {
+      window.sessionStorage.setItem(SS_NOTICE_DISMISSED_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   useEffect(() => {
+    const timers = toastTimersRef.current;
     return () => {
       if (pulseTimerRef.current !== null) {
         window.clearTimeout(pulseTimerRef.current);
       }
+      if (gChordTimerRef.current !== null) {
+        window.clearTimeout(gChordTimerRef.current);
+      }
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, []);
 
@@ -385,16 +479,25 @@ export default function App() {
     window.localStorage.setItem(LS_ANALYST_ACTIVE_KEY, analystModeActiveId);
   }, [analystModeActiveId]);
 
-  // Sync theme and operating mode CSS variables across document
+  // Sync theme and operating mode CSS variables + classes across document
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.classList.toggle('dark', theme === 'dark');
+    root.classList.toggle('light', theme === 'light');
     window.localStorage.setItem(LS_THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(LS_SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0');
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.dataset.mode = mode;
+    window.localStorage.setItem(LS_MODE_KEY, mode);
   }, [mode]);
 
   useEffect(() => {
@@ -436,13 +539,13 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  const navigateToView = (nextView: NavKey) => {
+  const navigateToView = useCallback((nextView: NavKey) => {
     const parentSection = getSectionForNavKey(nextView);
     setActiveView(nextView);
     setExpandedSections((prev) => (prev[parentSection] ? prev : { ...prev, [parentSection]: true }));
-  };
+  }, []);
 
-  const handleChangeMode = (nextMode: AppMode) => {
+  const handleChangeMode = useCallback((nextMode: AppMode) => {
     setMode(nextMode);
     setExpandedSections({
       workspace: true,
@@ -453,21 +556,37 @@ export default function App() {
     if (!isViewAllowedInMode(activeView, nextMode)) {
       navigateToView(getDefaultViewForMode(nextMode));
     }
-    setWorkspaceNotice(
+    const label =
       nextMode === 'company'
         ? 'Mode 1 · Company Reporting Studio active (Upload reports, Statements, Power BI & Excel).'
-        : 'Mode 2 · Analyst Forecast Mode active (Live Markets, DCF Valuation, Peers & AI Outlook).',
+        : 'Mode 2 · Analyst Forecast Mode active (Live Markets, DCF Valuation, Peers & AI Outlook).';
+    showWorkspaceNotice(label);
+    pushToast(
+      'info',
+      nextMode === 'company' ? 'Switched to Company Studio' : 'Switched to Analyst Forecast',
+      nextMode === 'company'
+        ? 'Isolated private reporting workspace'
+        : 'Public markets, DCF & Gemini analyst',
     );
-  };
+  }, [activeView, navigateToView, pushToast, showWorkspaceNotice]);
 
   const handleToggleSection = (section: SectionKey) => {
     setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }));
   };
 
   const handleToggleWatchlist = (id: string) => {
-    setWatchlistIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev],
-    );
+    const target = companies.find((c) => c.id === id);
+    setWatchlistIds((prev) => {
+      const removing = prev.includes(id);
+      if (target) {
+        pushToast(
+          removing ? 'info' : 'success',
+          removing ? `Removed ${target.ticker} from Watchlist` : `Pinned ${target.ticker} to Watchlist`,
+          removing ? 'Snapshot strip updated' : 'Synced with Market Snapshot Strip',
+        );
+      }
+      return removing ? prev.filter((item) => item !== id) : [id, ...prev];
+    });
   };
 
   const handleSignIn = async () => {
@@ -570,9 +689,14 @@ export default function App() {
     }
   };
 
-  const handleSelectScenario = (sc: ScenarioKey) => {
+  const handleSelectScenario = useCallback((sc: ScenarioKey) => {
     handleUpdateAssumptions({ ...SCENARIO_PRESETS[sc], sc });
-  };
+    pushToast(
+      'info',
+      `Scenario: ${SCENARIO_LABELS[sc]}`,
+      `${activeCompany.ticker} DCF & forecast drivers updated`,
+    );
+  }, [activeCompany.ticker, handleUpdateAssumptions, pushToast]);
 
   const handleUploadComplete = (uploaded: CompanyProfile, notice: string) => {
     setCompanies((prev) => {
@@ -697,7 +821,8 @@ export default function App() {
     });
     setBaselineInputsMap((prev) => ({ ...prev, [loaded.id]: structuredClone(loaded.inputs) }));
     setAnalystModeActiveId(loaded.id);
-    setWorkspaceNotice(notice);
+    showWorkspaceNotice(notice);
+    pushToast('success', `Loaded ${loaded.ticker}`, loaded.name);
     navigateToView('dash');
     if (mode === 'analysis') {
       const key = buildBriefCacheKey(loaded.ticker, loaded.assumptions.sc);
@@ -786,6 +911,7 @@ export default function App() {
     }
 
     setExportStatus(`Downloaded ${fileName}`);
+    pushToast('success', 'Export downloaded', fileName);
     if (fbUser && activeCompany.dbId) {
       authFetch(`/api/companies/${activeCompany.dbId}/exports`, {
         method: 'POST',
@@ -824,6 +950,11 @@ export default function App() {
     setWorkspaceNotice(
       `Applied ${changes.length} CFO statement ${changes.length === 1 ? 'change' : 'changes'} to ${activeCompanyModeEntity.name}. P&L and ratios recalculated.`,
     );
+    pushToast(
+      'success',
+      `Applied ${changes.length} CFO ${changes.length === 1 ? 'change' : 'changes'}`,
+      `${activeCompanyModeEntity.name} statements recalculated`,
+    );
 
     if (fbUser && activeCompanyModeEntity.dbId) {
       authFetch(`/api/companies/${activeCompanyModeEntity.dbId}/assumptions`, {
@@ -850,6 +981,7 @@ export default function App() {
       prev.map((m) => (m.id === messageId ? { ...m, changeStatus: 'undone' } : m)),
     );
     setWorkspaceNotice(`Reverted CFO statement changes for ${activeCompanyModeEntity.name}.`);
+    pushToast('warning', 'Reverted CFO changes', activeCompanyModeEntity.name);
 
     if (fbUser && activeCompanyModeEntity.dbId) {
       authFetch(`/api/companies/${activeCompanyModeEntity.dbId}/assumptions`, {
@@ -1000,18 +1132,282 @@ export default function App() {
     }
   };
 
+  const handleOpenSnapshotOutlook = () => {
+    if (mode !== 'analysis') return;
+    setCopilotOpen(true);
+    setGeminiPulse(false);
+    window.requestAnimationFrame(() => setGeminiPulse(true));
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    pulseTimerRef.current = window.setTimeout(() => {
+      setGeminiPulse(false);
+      pulseTimerRef.current = null;
+    }, 750);
+
+    if (activeBrief) {
+      handleContinueAnalysisInGemini(activeBrief);
+      pushToast('info', `AI Outlook · ${activeCompany.ticker}`, 'Opened structured verdict in Gemini');
+    } else {
+      navigateToView('outlook');
+      void fetchInvestmentBrief(activeCompany, false);
+      pushToast('info', `Generating AI Outlook`, `Analyzing ${activeCompany.ticker} in Gemini…`);
+    }
+  };
+
   const handleEnterWorkspacePlan = (plan: PlanTier) => {
     setSelectedPlan(plan);
     setEntered(true);
     if (plan === 'team') {
       handleChangeMode('company');
-      setWorkspaceNotice('Team workspace active · Share models, cell annotations, and Cloud SQL audit logs.');
+      showWorkspaceNotice('Team workspace active · Share models, cell annotations, and Cloud SQL audit logs.');
+      pushToast('success', 'Team workspace active', 'Shared models & audit trail ready');
     } else if (plan === 'pro') {
-      setWorkspaceNotice('Pro workspace active · Live US & India equities, custom timelines, and research exports.');
+      showWorkspaceNotice('Pro workspace active · Live US & India equities, custom timelines, and research exports.');
+      pushToast('success', 'Pro workspace active', 'Live equities & full DCF suite ready');
     } else {
-      setWorkspaceNotice('Trial preview active · Explore 5-year financials, DCF modelling, and Excel/Power BI exports.');
+      showWorkspaceNotice('Trial preview active · Explore 5-year financials, DCF modelling, and Excel/Power BI exports.');
+      pushToast('info', 'Trial workspace launched', '7-day evaluation mode with benchmark models');
     }
   };
+
+  const handleEnterTeamDealRoom = (config: DealRoomConfig) => {
+    try {
+      window.localStorage.setItem(LS_DEAL_ROOM_KEY, JSON.stringify(config));
+    } catch {
+      // ignore storage errors
+    }
+    setSelectedPlan('team');
+    setEntered(true);
+    handleChangeMode('company');
+    showWorkspaceNotice(
+      `Deal Room "${config.workspaceName}" active · Role: ${config.role}${config.auditLogEnabled ? ' · Immutable audit log enabled' : ''}`,
+    );
+    pushToast(
+      'success',
+      `Entered ${config.workspaceName}`,
+      config.inviteEmail ? `Invite queued for ${config.inviteEmail} (${config.role})` : `Role: ${config.role}`,
+    );
+  };
+
+  // Global terminal keyboard shortcuts (Ctrl+K, ?, G+D/S/V, 1/2/3, J)
+  useEffect(() => {
+    if (!entered) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+
+      if (commandPaletteOpen || exportStudioOpen || reportModalOpen) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (gChordRef.current) {
+        gChordRef.current = false;
+        if (gChordTimerRef.current !== null) {
+          window.clearTimeout(gChordTimerRef.current);
+          gChordTimerRef.current = null;
+        }
+        if (lower === 'd') {
+          e.preventDefault();
+          navigateToView('dash');
+          return;
+        }
+        if (lower === 's') {
+          e.preventDefault();
+          navigateToView('st');
+          return;
+        }
+        if (lower === 'v') {
+          e.preventDefault();
+          navigateToView('val');
+          return;
+        }
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (lower === 'g') {
+          gChordRef.current = true;
+          gChordTimerRef.current = window.setTimeout(() => {
+            gChordRef.current = false;
+            gChordTimerRef.current = null;
+          }, 1500);
+          return;
+        }
+        if (lower === 'j') {
+          e.preventDefault();
+          setCopilotOpen((v) => !v);
+          return;
+        }
+        if (hasModeCompany && (e.key === '1' || e.key === '2' || e.key === '3')) {
+          e.preventDefault();
+          const map: Record<string, ScenarioKey> = { '1': 'bear', '2': 'base', '3': 'bull' };
+          handleSelectScenario(map[e.key]);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [entered, commandPaletteOpen, exportStudioOpen, reportModalOpen, hasModeCompany, navigateToView, handleSelectScenario]);
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [];
+
+    // Strict Mode Isolation: Only expose public tickers in Analyst Forecast Mode (Mode 2)
+    if (mode === 'analysis') {
+      for (const c of companies) {
+        items.push({
+          id: `company-${c.id}`,
+          group: 'Companies & Tickers',
+          title: `${c.ticker} · ${c.name}`,
+          subtitle: `${c.exchange || c.market || 'Global'} · ${c.accountingStandard}`,
+          keywords: `${c.ticker} ${c.name} ${c.sector ?? ''}`,
+          badge: c.currency,
+          run: () => {
+            setAnalystModeActiveId(c.id);
+            navigateToView('dash');
+            pushToast('info', `Loaded ${c.ticker}`, c.name);
+          },
+        });
+      }
+    } else {
+      for (const c of privateCompanies) {
+        items.push({
+          id: `private-${c.id}`,
+          group: 'Companies & Tickers',
+          title: `${c.name}`,
+          subtitle: `Private Studio Filing · ${c.accountingStandard}`,
+          keywords: `${c.name} ${c.ticker} private`,
+          badge: 'Private',
+          run: () => {
+            setCompanyModeActiveId(c.id);
+            navigateToView('st');
+            pushToast('info', `Opened ${c.name}`, 'Private reporting studio');
+          },
+        });
+      }
+    }
+
+    items.push(
+      {
+        id: 'act-export',
+        group: 'Quick Actions',
+        title: 'Open Export Studio',
+        subtitle: 'Excel (.xlsx/.csv), Power BI Star Schema + DAX, Research PDF',
+        keywords: 'export excel pdf power bi dax download',
+        run: () => setExportStudioOpen(true),
+      },
+      {
+        id: 'act-copilot',
+        group: 'Quick Actions',
+        title: mode === 'company' ? 'Toggle CFO Assistant' : 'Toggle Gemini Analyst Panel',
+        subtitle: 'Show or hide right-side AI workspace',
+        keywords: 'gemini cfo ai copilot chat',
+        shortcut: 'J',
+        run: () => setCopilotOpen((v) => !v),
+      },
+      {
+        id: 'act-theme',
+        group: 'Quick Actions',
+        title: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        subtitle: 'Toggle institutional display polarity',
+        keywords: 'theme dark light color mode',
+        run: () => {
+          setTheme((prev) => {
+            const next = prev === 'dark' ? 'light' : 'dark';
+            pushToast('info', `Theme set to ${next === 'dark' ? 'Dark' : 'Light'} mode`);
+            return next;
+          });
+        },
+      },
+      {
+        id: 'act-mode',
+        group: 'Quick Actions',
+        title: mode === 'company' ? 'Switch to Analyst Forecast (Mode 2)' : 'Switch to Company Studio (Mode 1)',
+        subtitle: 'Change isolated operating mode & accent theme',
+        keywords: 'mode switch studio analyst',
+        run: () => handleChangeMode(mode === 'company' ? 'analysis' : 'company'),
+      },
+      {
+        id: 'act-shortcuts',
+        group: 'Quick Actions',
+        title: 'Show Keyboard Shortcuts',
+        subtitle: 'Open terminal keybinding reference HUD',
+        keywords: 'keyboard shortcuts help keys',
+        shortcut: '?',
+        run: () => setShortcutsOpen(true),
+      },
+    );
+
+    if (hasModeCompany) {
+      for (const sc of ['bear', 'base', 'bull'] as ScenarioKey[]) {
+        items.push({
+          id: `act-sc-${sc}`,
+          group: 'Quick Actions',
+          title: `Set Scenario: ${SCENARIO_LABELS[sc]}`,
+          subtitle: `Update forecast drivers for ${activeCompany.ticker}`,
+          keywords: `scenario ${sc} forecast`,
+          shortcut: sc === 'bear' ? '1' : sc === 'base' ? '2' : '3',
+          run: () => handleSelectScenario(sc),
+        });
+      }
+    }
+
+    const navTargets: Array<{ key: NavKey; title: string; subtitle: string; shortcut?: string }> = [
+      { key: 'dash', title: 'Dashboard', subtitle: 'Executive KPIs & charts', shortcut: 'G D' },
+      { key: 'st', title: 'Statements', subtitle: '3-Statement grid & formula audit bar', shortcut: 'G S' },
+      { key: 'fc', title: 'Forecast Model', subtitle: 'Driver assumptions & projections' },
+      { key: 'val', title: 'Valuation & DCF', subtitle: 'Football field, sensitivity & WACC', shortcut: 'G V' },
+      { key: 'ratios', title: 'Ratios & KPIs', subtitle: 'Profitability, liquidity & leverage' },
+      { key: 'cmp', title: 'Peer Compare', subtitle: 'Cross-border INR/USD benchmarking' },
+      { key: 'risk', title: 'Risk Analysis', subtitle: 'Leverage, covenant & stress checks' },
+      { key: 'bi', title: 'Power BI Hub', subtitle: 'Star schema & DAX measures' },
+      { key: 'exp', title: 'Exports Library', subtitle: 'Download history & templates' },
+      { key: 'settings', title: 'Settings', subtitle: 'Currency, fiscal calendar & defaults' },
+    ];
+
+    if (mode === 'company') {
+      navTargets.unshift({ key: 'up', title: 'Upload Filing / Report', subtitle: 'Ingest private PDF, Excel, or Trial Balance' });
+    } else {
+      navTargets.unshift(
+        { key: 'hub', title: 'Ticker Hub', subtitle: 'Search NSE/BSE & NYSE/NASDAQ equities' },
+        { key: 'outlook', title: 'AI Outlook & Verdict', subtitle: 'Structured Gemini investment thesis' },
+        { key: 'watchlist', title: 'Watchlist', subtitle: 'Pinned tickers synced to snapshot strip' },
+      );
+    }
+
+    for (const nItem of navTargets) {
+      if (!isViewAllowedInMode(nItem.key, mode)) continue;
+      items.push({
+        id: `nav-${nItem.key}`,
+        group: 'Navigation',
+        title: nItem.title,
+        subtitle: nItem.subtitle,
+        keywords: `${nItem.title} ${nItem.subtitle} navigate go`,
+        shortcut: nItem.shortcut,
+        run: () => navigateToView(nItem.key),
+      });
+    }
+
+    return items;
+  }, [mode, companies, privateCompanies, theme, hasModeCompany, activeCompany.ticker, navigateToView, pushToast, handleChangeMode, handleSelectScenario]);
 
   const handleLaunchModeFromLanding = (nextMode: AppMode, initialTicker?: string) => {
     setEntered(true);
@@ -1026,13 +1422,29 @@ export default function App() {
         if (existing) {
           setAnalystModeActiveId(existing.id);
         }
-        setWorkspaceNotice(
+        showWorkspaceNotice(
           `Mode 2 · Analyst Forecast active — search or load ${cleanTicker} in the Ticker Hub below.`,
         );
       }
     } else {
       navigateToView('dash');
     }
+  };
+
+  const startTour = () => {
+    setEntered(true);
+    setTourStep(0);
+    setTourOpen(true);
+  };
+
+  const finishTour = () => {
+    setTourOpen(false);
+    try {
+      localStorage.setItem(TOUR_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+    pushToast('success', 'Tour complete', 'Press ? anytime to replay or view shortcuts.');
   };
 
   if (!entered) {
@@ -1042,54 +1454,95 @@ export default function App() {
         authBusy={authBusy}
         onSignIn={handleSignIn}
         onEnterWorkspace={handleEnterWorkspacePlan}
+        onEnterTeamDealRoom={handleEnterTeamDealRoom}
         onLaunchMode={handleLaunchModeFromLanding}
+        onStartTour={startTour}
       />
     );
   }
 
   return (
     <div
-      className={`workspace-shell grid min-h-screen md:h-screen grid-rows-[auto_auto_1fr] md:grid-rows-[auto_1fr] transition-colors ${
+      data-mode={mode}
+      className={`workspace-shell grid min-h-screen md:h-screen grid-rows-[auto_auto_1fr] md:grid-rows-[auto_1fr] transition-[grid-template-columns,background-color] duration-200 ${
         copilotOpen
-          ? 'grid-cols-1 md:grid-cols-[268px_1fr] xl:grid-cols-[268px_1fr_360px]'
-          : 'grid-cols-1 md:grid-cols-[268px_1fr]'
+          ? sidebarCollapsed
+            ? 'grid-cols-1 md:grid-cols-[64px_1fr] xl:grid-cols-[64px_1fr_360px]'
+            : 'grid-cols-1 md:grid-cols-[256px_1fr] xl:grid-cols-[256px_1fr_360px]'
+          : sidebarCollapsed
+            ? 'grid-cols-1 md:grid-cols-[64px_1fr]'
+            : 'grid-cols-1 md:grid-cols-[256px_1fr]'
       }`}
-      style={{ color: 'var(--tx)' }}
+      style={{ color: 'var(--text-primary)' }}
     >
-      {/* Spacious 3-Zone Sticky Frosted-Glass Header */}
+      {/* Crisp 56px Sticky Glassmorphic Header */}
       <header
-        className={`col-span-full sticky top-0 z-40 min-h-[68px] px-5 py-3 flex flex-wrap lg:grid lg:grid-cols-[auto_minmax(320px,1fr)_auto] items-center gap-3 lg:gap-5 border-b transition-all duration-200 ${
-          headerScrolled
-            ? theme === 'light'
-              ? 'backdrop-blur-md bg-white/85 shadow-[0_6px_24px_rgba(15,23,42,0.06)] border-slate-200/90'
-              : 'backdrop-blur-md bg-[#11141B]/88 shadow-[0_8px_28px_rgba(0,0,0,0.42)] border-white/[0.09]'
-            : theme === 'light'
-              ? 'bg-white border-slate-200'
-              : 'bg-[#11141B] border-white/[0.07]'
+        className={`col-span-full sticky top-0 z-40 min-h-[56px] px-4 py-2 flex flex-wrap lg:grid lg:grid-cols-[auto_minmax(220px,1fr)_auto] items-center gap-2 lg:gap-3 border-b transition-colors duration-200 backdrop-blur-md ${
+          headerScrolled ? 'shadow-[0_4px_20px_rgba(0,0,0,0.18)]' : ''
         }`}
+        style={{
+          background: 'var(--header-glass)',
+          borderColor: 'var(--border-subtle)',
+        }}
       >
-        {/* Left Zone: Brand & Mode Indicator Pill */}
-        <div className="flex items-center gap-3 min-w-0">
+        {/* Left Zone: Geometric Wordmark, Mode Badge Pill & Active Ticker */}
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setEntered(false)}
-            className="brand-serif text-[20px] tracking-tight bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap shrink-0 font-semibold"
-            style={{ color: 'var(--tx-strong)' }}
+            className="inline-flex items-center gap-2 bg-transparent border-0 p-0 cursor-pointer whitespace-nowrap shrink-0 group"
           >
-            Finlytics
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0"
+            >
+              <rect
+                x="2"
+                y="2"
+                width="20"
+                height="20"
+                rx="5"
+                fill="var(--mode-accent-soft)"
+                stroke="var(--mode-accent-border)"
+                strokeWidth="1.25"
+              />
+              <path
+                d="M7 15.5L10.5 11.5L13.5 13.5L17 8.5"
+                stroke="var(--mode-accent)"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="17" cy="8.5" r="1.4" fill="var(--mode-accent)" />
+            </svg>
+            <span
+              className="brand-serif text-[19px] tracking-[-0.025em] font-semibold"
+              style={{ color: 'var(--tx-strong)' }}
+            >
+              Finlytics
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => handleChangeMode(mode === 'company' ? 'analysis' : 'company')}
             title="Click to switch operating mode"
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors duration-200"
             style={{
               background: 'var(--mode-accent-soft)',
               borderColor: 'var(--mode-accent-border)',
               color: 'var(--mode-accent-text)',
             }}
           >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ background: 'var(--mode-accent)' }}
+              aria-hidden="true"
+            />
             {mode === 'company' ? 'Company Studio' : 'Analyst Forecast'}
           </button>
 
@@ -1159,34 +1612,39 @@ export default function App() {
 
               <span
                 title={auditStatus.detail}
-                className="inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap"
+                className="font-mono tabular-nums inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap"
                 style={{
                   background:
                     auditStatus.status === 'balanced'
                       ? 'rgba(16,185,129,0.12)'
                       : auditStatus.status === 'warning'
-                        ? 'rgba(245,158,11,0.12)'
-                        : 'var(--surface)',
+                        ? 'rgba(244,63,94,0.12)'
+                        : 'var(--bg-elevated)',
                   borderColor:
                     auditStatus.status === 'balanced'
                       ? 'rgba(16,185,129,0.35)'
                       : auditStatus.status === 'warning'
-                        ? 'rgba(245,158,11,0.35)'
-                        : 'var(--line)',
+                        ? 'rgba(244,63,94,0.4)'
+                        : 'var(--border-subtle)',
                   color:
                     auditStatus.status === 'balanced'
                       ? '#34d399'
                       : auditStatus.status === 'warning'
-                        ? '#fbbf24'
-                        : 'var(--mut)',
+                        ? '#fb7185'
+                        : 'var(--text-secondary)',
                 }}
               >
                 {auditStatus.status === 'balanced' ? (
-                  <CheckCircle2 className="w-3 h-3" />
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                ) : auditStatus.status === 'warning' ? (
+                  <ShieldAlert className="w-3 h-3 shrink-0" />
                 ) : (
-                  <ShieldAlert className="w-3 h-3" />
+                  <FileSpreadsheet className="w-3 h-3 shrink-0" />
                 )}
-                Audit: {auditStatus.label}
+                {auditStatus.status !== 'unverified' && (
+                  <span className="hidden xl:inline">Assets = Liabilities + Equity ·</span>
+                )}{' '}
+                {auditStatus.label}
               </span>
             </div>
           ) : (
@@ -1219,32 +1677,33 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Zone: Scenario, Sliding Theme Switcher, Gemini/CFO, Export, Auth */}
-        <div className="order-2 lg:order-none ml-auto lg:ml-0 flex items-center gap-2 shrink-0">
+        {/* Right Zone: Scenario, Currency, Sliding Theme Toggle, Gemini/CFO, Export, Auth */}
+        <div className="order-2 lg:order-none ml-auto lg:ml-0 flex items-center gap-1.5 shrink-0">
           {hasModeCompany && (
             <>
-              <div className="hidden 2xl:block">
+              <div className="hidden xl:block">
                 <div className="seg" role="group" aria-label="Forecast scenario">
                   {(['bear', 'base', 'bull'] as ScenarioKey[]).map((sc) => (
                     <button
                       key={sc}
                       type="button"
-                      className={`btn text-[11px] py-1 px-2 ${activeCompany.assumptions.sc === sc ? 'act' : ''}`}
+                      title={SCENARIO_LABELS[sc]}
+                      className={`btn text-[11px] h-[26px] px-2 ${activeCompany.assumptions.sc === sc ? 'act' : ''}`}
                       onClick={() => handleSelectScenario(sc)}
                     >
-                      {SCENARIO_LABELS[sc]}
+                      {sc === 'bear' ? 'Bear' : sc === 'bull' ? 'Bull' : 'Base'}
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="hidden sm:block 2xl:hidden">
+              <div className="hidden sm:block xl:hidden">
                 <select
                   aria-label="Forecast scenario"
                   value={activeCompany.assumptions.sc}
                   onChange={(e) => handleSelectScenario(e.target.value as ScenarioKey)}
-                  className="fs-select text-[11.5px] h-[32px]"
-                  style={{ padding: '4px 8px' }}
+                  className="fs-select text-[11.5px] h-[30px]"
+                  style={{ padding: '2px 8px' }}
                 >
                   {(['bear', 'base', 'bull'] as ScenarioKey[]).map((sc) => (
                     <option key={sc} value={sc}>
@@ -1256,24 +1715,75 @@ export default function App() {
             </>
           )}
 
+          {/* Compact Currency Toggle (INR / USD) */}
+          <div className="hidden 2xl:inline-flex seg" role="group" aria-label="Display currency">
+            {(['INR', 'USD'] as const).map((curr) => (
+              <button
+                key={curr}
+                type="button"
+                className={`btn num text-[10.5px] h-[26px] px-2 ${
+                  userSettings.preferredCurrency === curr ? 'act' : ''
+                }`}
+                onClick={() => setUserSettings((prev) => ({ ...prev, preferredCurrency: curr }))}
+              >
+                {curr === 'INR' ? '₹ INR' : '$ USD'}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="btn text-xs h-[30px] px-2"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="Open Global Command Palette (Ctrl+K)"
+            aria-label="Open Global Command Palette"
+          >
+            <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden 2xl:inline num text-[10.5px] opacity-75">⌘K</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn text-xs h-[30px] w-[30px] p-0"
+            onClick={() => setShortcutsOpen(true)}
+            title="Keyboard shortcuts (?)"
+            aria-label="Open keyboard shortcuts"
+          >
+            <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
           <ThemeSliderToggle
             theme={theme}
-            onToggle={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onToggle={() =>
+              setTheme((prev) => {
+                const next = prev === 'dark' ? 'light' : 'dark';
+                pushToast('info', `Switched to ${next === 'dark' ? 'Dark' : 'Light'} mode`);
+                return next;
+              })
+            }
           />
 
           <button
             type="button"
-            className={`btn text-xs h-[32px] px-2.5 ${copilotOpen ? 'act' : ''}`}
+            className={`btn btn-gemini-pulse text-xs h-[30px] px-2.5 ${copilotOpen ? 'act' : ''}`}
             onClick={() => setCopilotOpen((v) => !v)}
             aria-label={mode === 'company' ? 'Toggle CFO Assistant panel' : 'Toggle Gemini panel'}
           >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0 transition-opacity"
+              style={{
+                background: copilotOpen ? 'var(--mode-accent)' : 'var(--text-muted)',
+                opacity: copilotOpen ? 1 : 0.45,
+              }}
+              aria-hidden="true"
+            />
             {mode === 'company' ? 'CFO AI' : 'Gemini'}
           </button>
 
           <button
             type="button"
-            className="btn pri text-xs h-[32px] px-3"
-            onClick={() => navigateToView('exp')}
+            className="btn btn-export-drop text-xs h-[30px] px-2.5"
+            onClick={() => setExportStudioOpen(true)}
           >
             Export
           </button>
@@ -1281,7 +1791,7 @@ export default function App() {
           {fbUser ? (
             <button
               type="button"
-              className="btn text-xs h-[32px] px-2.5"
+              className="btn btn-tactile-press text-xs h-[30px] px-2.5"
               onClick={handleSignOut}
               title={`Signed in as ${fbUser.email}`}
             >
@@ -1290,7 +1800,7 @@ export default function App() {
           ) : (
             <button
               type="button"
-              className="btn text-xs h-[32px] px-2.5"
+              className="btn pri btn-shimmer text-xs h-[30px] px-3"
               onClick={handleSignIn}
               disabled={authBusy}
             >
@@ -1309,6 +1819,8 @@ export default function App() {
         expandedSections={expandedSections}
         onToggleSection={handleToggleSection}
         watchlistCount={watchlistIds.length}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
       />
 
       {/* Main Content */}
@@ -1316,7 +1828,7 @@ export default function App() {
         className="overflow-auto px-4 pt-4 pb-12 min-w-0"
         onScroll={(e) => setHeaderScrolled(e.currentTarget.scrollTop > 8)}
       >
-        {workspaceNotice && (
+        {workspaceNotice && !noticeDismissed && (
           <div
             className="panel pb mb-3 flex items-center justify-between gap-2"
             style={{ borderColor: 'var(--mode-accent-border)', background: 'var(--surface)' }}
@@ -1325,7 +1837,7 @@ export default function App() {
             <button
               type="button"
               className="btn text-xs py-0.5 px-2"
-              onClick={() => setWorkspaceNotice(null)}
+              onClick={dismissWorkspaceNotice}
             >
               Dismiss
             </button>
@@ -1366,7 +1878,7 @@ export default function App() {
               company={snapshotCompany}
               isWatchlisted={watchlistIds.includes(snapshotCompany.id)}
               onToggleWatchlist={handleToggleWatchlist}
-              onOpenOutlook={() => navigateToView('outlook')}
+              onOpenOutlook={handleOpenSnapshotOutlook}
             />
           );
         })()}
@@ -1434,6 +1946,8 @@ export default function App() {
               setDismissedBriefKeys((prev) => ({ ...prev, [activeBriefKey]: false }));
             }}
             onContinueAnalysis={handleContinueAnalysisInGemini}
+            onAskCopilot={handleAskCopilot}
+            onOpenForensics={() => navigateToView('ratios')}
           />
         )}
         {activeView === 'up' && (
@@ -1505,7 +2019,9 @@ export default function App() {
             resetNotice={resetNotice}
           />
         )}
-        {activeView === 'ratios' && <RatiosKpiView company={activeCompany} />}
+        {activeView === 'ratios' && (
+          <RatiosKpiView company={activeCompany} onAskCopilot={handleAskCopilot} />
+        )}
         {activeView === 'common' && <CommonSizeView company={activeCompany} />}
         {activeView === 'segments' && (
           <SegmentBreakdownView company={activeCompany} onAskCopilot={handleAskCopilot} />
@@ -1595,7 +2111,7 @@ export default function App() {
 
       {/* Docked / Responsive Gemini / CFO Drawer */}
       {copilotOpen && (
-        <div className="fixed xl:static right-0 top-[68px] bottom-0 w-[min(360px,100%)] xl:w-auto z-20 min-h-0">
+        <div className="fixed xl:static right-0 top-[56px] bottom-0 w-[min(360px,100%)] xl:w-auto z-20 min-h-0">
           <CopilotPanel
             mode={mode}
             messages={activeChatMessages}
@@ -1603,6 +2119,7 @@ export default function App() {
             busy={chatBusy}
             yearCount={activeCompany.years.length}
             hasActiveCompany={hasModeCompany}
+            activeCompanyLabel={hasModeCompany ? activeCompany.ticker || activeCompany.name : undefined}
             onApplyChanges={handleApplyCfoChanges}
             onDiscardChanges={handleDiscardCfoChanges}
             onUndoChanges={handleUndoCfoChanges}
@@ -1621,6 +2138,47 @@ export default function App() {
         onClose={() => setReportModalOpen(false)}
         onDownloadPdf={() => handleExport('pdf')}
       />
+
+      <GlobalCommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        items={paletteItems}
+        placeholder={
+          mode === 'company'
+            ? 'Search private reports, quick actions, or views…'
+            : 'Jump to a ticker, action, or workspace view…'
+        }
+      />
+
+      <ExportStudioModal
+        open={exportStudioOpen}
+        company={activeCompany}
+        onClose={() => setExportStudioOpen(false)}
+        onExport={handleExport}
+        onPreviewPdf={() => setReportModalOpen(true)}
+      />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        onStartTour={startTour}
+      />
+
+      <WalkthroughTour
+        open={tourOpen}
+        stepIndex={tourStep}
+        onNext={() => setTourStep((s) => Math.min(4, s + 1))}
+        onPrev={() => setTourStep((s) => Math.max(0, s - 1))}
+        onSkip={() => setTourOpen(false)}
+        onFinish={finishTour}
+        onSelectStepView={(idx) => {
+          if (idx === 2) navigateToView('st');
+          else if (idx === 3) navigateToView('val');
+          else if (idx === 4) setCopilotOpen(true);
+        }}
+      />
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

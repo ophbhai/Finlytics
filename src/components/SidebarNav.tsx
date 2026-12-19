@@ -1,11 +1,40 @@
 import { useState } from 'react';
-import { Building2, ChevronRight, Menu, TrendingUp, X } from 'lucide-react';
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Building2,
+  Calculator,
+  ChevronRight,
+  Download,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  GitCompareArrows,
+  LayoutDashboard,
+  Menu,
+  MessageSquareText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PieChart,
+  Scale,
+  Search,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Star,
+  TrendingUp,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   getNavSectionsForMode,
   type AppMode,
   type NavKey,
   type SectionKey,
 } from '../navigation.ts';
+import { DelayedTooltip } from './DelayedTooltip.tsx';
 
 interface SidebarNavProps {
   mode: AppMode;
@@ -15,7 +44,36 @@ interface SidebarNavProps {
   expandedSections: Record<SectionKey, boolean>;
   onToggleSection: (section: SectionKey) => void;
   watchlistCount: number;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }
+
+const NAV_ICONS: Record<NavKey, typeof LayoutDashboard> = {
+  dash: LayoutDashboard,
+  up: Upload,
+  hub: Search,
+  filings: FileText,
+  watchlist: Star,
+  st: FileSpreadsheet,
+  ratios: Activity,
+  common: BarChart3,
+  segments: PieChart,
+  shareholding: Users,
+  concall: MessageSquareText,
+  fc: TrendingUp,
+  val: Calculator,
+  cmp: GitCompareArrows,
+  outlook: Sparkles,
+  risk: ShieldAlert,
+  redflags: ShieldAlert,
+  analyst: Sparkles,
+  auditlog: FileCheck2,
+  bi: BarChart3,
+  templates: FileSpreadsheet,
+  exp: Download,
+  glossary: BookOpen,
+  settings: Settings,
+};
 
 const MODE_CARDS: Array<{
   id: AppMode;
@@ -23,8 +81,6 @@ const MODE_CARDS: Array<{
   title: string;
   desc: string;
   icon: typeof Building2;
-  activeSurface: string;
-  activeIcon: string;
 }> = [
   {
     id: 'company',
@@ -32,8 +88,6 @@ const MODE_CARDS: Array<{
     title: 'Company Studio',
     desc: 'Private reports, PDF/Excel uploads, CFO commands & audit ties.',
     icon: Building2,
-    activeSurface: 'bg-[#171B27] border-[#6366F1]/55 text-[#F8FAFC]',
-    activeIcon: 'text-[#818CF8]',
   },
   {
     id: 'analysis',
@@ -41,8 +95,6 @@ const MODE_CARDS: Array<{
     title: 'Analyst Forecast',
     desc: 'Public markets, DCF valuation, peer comps & AI outlook.',
     icon: TrendingUp,
-    activeSurface: 'bg-[#131C1B] border-[#10B981]/50 text-[#F8FAFC]',
-    activeIcon: 'text-[#34D399]',
   },
 ];
 
@@ -54,6 +106,8 @@ export function SidebarNav({
   expandedSections,
   onToggleSection,
   watchlistCount,
+  collapsed = false,
+  onToggleCollapsed,
 }: SidebarNavProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -64,62 +118,154 @@ export function SidebarNav({
   const topSections = visibleSections.filter((s) => !s.pinnedBottom);
   const bottomSections = visibleSections.filter((s) => s.pinnedBottom);
 
-  const expandedHeaderClass =
-    mode === 'company'
-      ? 'bg-[#161A26] border-[#6366F1]/30 text-[#F8FAFC]'
-      : 'bg-[#121B1A] border-[#10B981]/30 text-[#F8FAFC]';
-
   const renderSection = (section: (typeof visibleSections)[number]) => {
     const isExpanded = expandedSections[section.key];
+
+    if (collapsed) {
+      return (
+        <div
+          key={section.key}
+          className={section.pinnedBottom ? 'pt-2 mt-auto border-t' : 'mb-2'}
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex flex-col items-center gap-1">
+            {section.items.map((item) => {
+              const Icon = NAV_ICONS[item.key] ?? Scale;
+              const isActive = activeView === item.key;
+              return (
+                <DelayedTooltip key={item.key} label={item.label} delay={1800} side="right">
+                  <button
+                    type="button"
+                    aria-label={item.label}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectView(item.key)}
+                    className="relative w-9 h-9 mx-auto rounded-[6px] flex items-center justify-center border cursor-pointer transition-colors duration-150"
+                    style={
+                      isActive
+                        ? {
+                            background: 'var(--mode-accent-soft)',
+                            borderColor: 'var(--mode-accent-border)',
+                            color: 'var(--mode-accent-text)',
+                          }
+                        : {
+                            background: 'transparent',
+                            borderColor: 'transparent',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full"
+                        style={{ background: 'var(--mode-accent)' }}
+                      />
+                    )}
+                    <Icon size={15} />
+                  </button>
+                </DelayedTooltip>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         key={section.key}
-        className={section.pinnedBottom ? 'pt-2.5 mt-auto border-t border-white/[0.07]' : 'mb-2.5'}
+        className={section.pinnedBottom ? 'pt-2.5 mt-auto border-t' : 'mb-2.5'}
+        style={{ borderColor: 'var(--border-subtle)' }}
       >
         <button
           type="button"
           aria-expanded={isExpanded}
           onClick={() => onToggleSection(section.key)}
-          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] border text-[10.5px] font-semibold uppercase tracking-[0.07em] transition-colors duration-150 cursor-pointer ${
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] border text-[10.5px] font-semibold uppercase tracking-[0.07em] transition-colors duration-150 cursor-pointer"
+          style={
             isExpanded
-              ? expandedHeaderClass
-              : 'bg-[#131720] border-white/[0.06] text-[#94A3B8] hover:border-white/[0.15] hover:text-[#F8FAFC]'
-          }`}
+              ? {
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--mode-accent-border)',
+                  color: 'var(--tx-strong)',
+                }
+              : {
+                  background: 'transparent',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }
+          }
         >
           <span className="truncate">{section.label}</span>
           <ChevronRight
             size={13}
-            className={`shrink-0 transition-transform duration-150 ${
-              isExpanded ? 'rotate-90 text-[#F8FAFC]' : 'text-[#64748B]'
-            }`}
+            className={`shrink-0 transition-transform duration-150 ${isExpanded ? 'rotate-90' : ''}`}
+            style={{ color: isExpanded ? 'var(--mode-accent-text)' : 'var(--text-muted)' }}
           />
         </button>
 
         {isExpanded && (
           <div className="mt-1 space-y-0.5 pl-0.5">
             {section.items.map((item) => {
+              const Icon = NAV_ICONS[item.key] ?? Scale;
               const isActive = activeView === item.key;
               return (
                 <button
                   key={item.key}
                   type="button"
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => {
                     onSelectView(item.key);
                     setMobileOpen(false);
                   }}
-                  title={item.label}
-                  className={`btn w-full justify-between text-xs py-1.5 px-2.5 ${
+                  className="relative w-full flex items-center justify-between gap-2 text-xs py-1.5 pl-3 pr-2.5 rounded-[6px] border cursor-pointer transition-colors duration-150"
+                  style={
                     isActive
-                      ? 'bg-[#191E2A] border-white/[0.2] text-[#F8FAFC] act'
-                      : 'bg-transparent border-transparent text-[#94A3B8] hover:text-[#F8FAFC]'
-                  }`}
+                      ? {
+                          background: 'var(--mode-accent-soft)',
+                          borderColor: 'var(--mode-accent-border)',
+                          color: 'var(--tx-strong)',
+                          fontWeight: 500,
+                        }
+                      : {
+                          background: 'transparent',
+                          borderColor: 'transparent',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
                 >
-                  <span className="truncate">{item.label}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full"
+                      style={{ background: 'var(--mode-accent)' }}
+                    />
+                  )}
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Icon
+                      size={14}
+                      className="shrink-0"
+                      style={{ color: isActive ? 'var(--mode-accent-text)' : 'var(--text-muted)' }}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
                   {item.key === 'watchlist' && watchlistCount > 0 && (
-                    <span className="num text-[10px] text-[#CBD5E1] shrink-0">{watchlistCount}</span>
+                    <span
+                      className="num text-[10px] shrink-0 px-1.5 py-0.5 rounded-[4px] border"
+                      style={{
+                        color: 'var(--text-primary)',
+                        borderColor: 'var(--border-subtle)',
+                        background: 'var(--bg-surface)',
+                      }}
+                    >
+                      {watchlistCount}
+                    </span>
                   )}
                   {mode === 'analysis' && item.analysisPrimary && !isActive && (
-                    <span className="text-[9.5px] uppercase tracking-wider text-[#34D399] shrink-0">
+                    <span
+                      className="text-[9.5px] uppercase tracking-wider shrink-0 font-medium"
+                      style={{ color: 'var(--sem-pos)' }}
+                    >
                       Live
                     </span>
                   )}
@@ -135,7 +281,10 @@ export function SidebarNav({
   return (
     <>
       {/* Mobile Compact Operating Mode Strip */}
-      <div className="md:hidden border-b border-white/[0.07] bg-[#11141B] px-3.5 py-2.5 flex flex-col gap-2">
+      <div
+        className="md:hidden border-b px-3.5 py-2.5 flex flex-col gap-2"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
         <div className="grid grid-cols-2 gap-2" role="group" aria-label="Operating mode">
           {MODE_CARDS.map((card) => {
             const Icon = card.icon;
@@ -146,17 +295,26 @@ export function SidebarNav({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onChangeMode(card.id)}
-                className={`text-left rounded-[6px] border p-2.5 transition-colors duration-150 cursor-pointer ${
+                className="text-left rounded-[6px] border p-2.5 transition-colors duration-150 cursor-pointer"
+                style={
                   active
-                    ? card.activeSurface
-                    : 'bg-[#151922] border-white/[0.07] text-[#94A3B8]'
-                }`}
+                    ? {
+                        background: 'var(--mode-accent-soft)',
+                        borderColor: 'var(--mode-accent-border)',
+                        color: 'var(--tx-strong)',
+                      }
+                    : {
+                        background: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }
+                }
               >
                 <div className="flex items-center gap-1.5">
                   <Icon
                     size={13}
                     aria-hidden="true"
-                    className={active ? card.activeIcon : 'text-[#64748B]'}
+                    style={{ color: active ? 'var(--mode-accent-text)' : 'var(--text-muted)' }}
                   />
                   <span className="text-[10px] font-medium uppercase tracking-[0.06em] opacity-80">
                     {card.kicker}
@@ -179,69 +337,148 @@ export function SidebarNav({
         </button>
       </div>
 
-      {/* Desktop Sidebar with Prominent Two-Card Operating Mode Switch Box */}
+      {/* Desktop Collapsible Sidebar */}
       <nav
         aria-label="Terminal sections"
         className={`${
           mobileOpen ? 'flex' : 'hidden'
-        } md:flex flex-col border-b md:border-b-0 md:border-r border-white/[0.07] bg-[#11141B] px-3.5 py-3.5 md:overflow-y-auto shrink-0 min-h-0`}
+        } md:flex flex-col border-b md:border-b-0 md:border-r md:overflow-y-auto shrink-0 min-h-0 transition-[padding] duration-200 ${
+          collapsed ? 'px-2 py-3' : 'px-3 py-3'
+        }`}
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        {/* Prominent Large Two-Card Operating Mode Switch Box */}
+        {/* Operating Mode Header + Collapse Control */}
         <div
-          className="hidden md:block mb-4 pb-3.5 border-b border-white/[0.07]"
+          className={`hidden md:block mb-3.5 pb-3 border-b`}
+          style={{ borderColor: 'var(--border-subtle)' }}
           role="group"
           aria-label="Operating mode switcher"
         >
-          <div className="flex items-center justify-between px-0.5 mb-2">
-            <span className="text-[10px] uppercase tracking-[0.1em] text-[#7D8BA1] font-semibold">
-              Operating Mode
-            </span>
+          <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between px-0.5'} mb-2`}>
+            {!collapsed && (
+              <span
+                className="text-[10px] uppercase tracking-[0.1em] font-semibold"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Operating Mode
+              </span>
+            )}
+            {onToggleCollapsed && (
+              <DelayedTooltip
+                label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                delay={1800}
+                side="right"
+              >
+                <button
+                  type="button"
+                  aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  onClick={onToggleCollapsed}
+                  className="p-1 rounded-[5px] border bg-transparent cursor-pointer transition-colors"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  {collapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+                </button>
+              </DelayedTooltip>
+            )}
           </div>
 
-          <div className="space-y-2 p-1.5 rounded-lg bg-[#0C0E12]/60 border border-white/[0.07]">
-            {MODE_CARDS.map((card) => {
-              const Icon = card.icon;
-              const active = mode === card.id;
-              return (
-                <button
-                  key={card.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChangeMode(card.id)}
-                  className={`w-full text-left rounded-[6px] border px-3 py-2.5 transition-all duration-150 cursor-pointer ${
-                    active
-                      ? card.activeSurface
-                      : 'bg-transparent border-transparent text-[#94A3B8] hover:bg-white/[0.03] hover:border-white/[0.08] hover:text-[#F1F5F9]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                      <Icon
-                        size={14}
-                        aria-hidden="true"
-                        className={`shrink-0 ${active ? card.activeIcon : 'text-[#64748B]'}`}
-                      />
-                      <span className="text-[12px] font-semibold truncate">
-                        {card.kicker} · {card.title}
-                      </span>
-                    </span>
-                    {active && (
-                      <span className="text-[9.5px] font-medium uppercase tracking-[0.06em] text-[#F8FAFC] opacity-80 shrink-0">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={`text-[11px] leading-[1.45] mt-1.5 m-0 ${
-                      active ? 'text-[#CBD5E1]' : 'text-[#6E7D94]'
-                    }`}
+          {collapsed ? (
+            <div className="flex flex-col items-center gap-1.5">
+              {MODE_CARDS.map((card) => {
+                const Icon = card.icon;
+                const active = mode === card.id;
+                return (
+                  <DelayedTooltip key={card.id} label={`${card.kicker} · ${card.title}`} delay={1800} side="right">
+                    <button
+                      type="button"
+                      aria-label={`${card.kicker} · ${card.title}`}
+                      aria-pressed={active}
+                      onClick={() => onChangeMode(card.id)}
+                      className="w-9 h-9 mx-auto rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors"
+                      style={
+                        active
+                          ? {
+                              background: 'var(--mode-accent-soft)',
+                              borderColor: 'var(--mode-accent-border)',
+                              color: 'var(--mode-accent-text)',
+                            }
+                          : {
+                              background: 'transparent',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-muted)',
+                            }
+                      }
+                    >
+                      <Icon size={15} />
+                    </button>
+                  </DelayedTooltip>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              className="space-y-1.5 p-1.5 rounded-lg border"
+              style={{ background: 'var(--bg-base)', borderColor: 'var(--border-subtle)' }}
+            >
+              {MODE_CARDS.map((card) => {
+                const Icon = card.icon;
+                const active = mode === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeMode(card.id)}
+                    className="w-full text-left rounded-[6px] border px-2.5 py-2 transition-colors duration-150 cursor-pointer"
+                    style={
+                      active
+                        ? {
+                            background: 'var(--mode-accent-soft)',
+                            borderColor: 'var(--mode-accent-border)',
+                            color: 'var(--tx-strong)',
+                          }
+                        : {
+                            background: 'transparent',
+                            borderColor: 'transparent',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
                   >
-                    {card.desc}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <Icon
+                          size={13.5}
+                          aria-hidden="true"
+                          className="shrink-0"
+                          style={{ color: active ? 'var(--mode-accent-text)' : 'var(--text-muted)' }}
+                        />
+                        <span className="text-[11.5px] font-semibold truncate">
+                          {card.kicker} · {card.title}
+                        </span>
+                      </span>
+                      {active && (
+                        <span
+                          className="text-[9px] font-semibold uppercase tracking-[0.06em] shrink-0"
+                          style={{ color: 'var(--mode-accent-text)' }}
+                        >
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className="text-[10.5px] leading-[1.4] mt-1 m-0"
+                      style={{ color: active ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+                    >
+                      {card.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 flex flex-col min-h-0">

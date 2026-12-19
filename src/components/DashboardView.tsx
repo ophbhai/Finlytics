@@ -17,6 +17,7 @@ import {
 import { HISTORICAL_YEARS, type CompanyProfile, type SeriesKey } from '../finance/types.ts';
 import { CHART_PALETTE, ComboChart, MultiLineChart, Sparkline, StackedPercentChart } from './Charts.tsx';
 import { GeminiInvestmentBriefCard } from './GeminiInvestmentBriefCard.tsx';
+import { ForensicScorecard } from './ForensicScorecard.tsx';
 import type { AppMode } from '../navigation.ts';
 import type { InvestmentBrief } from './investmentBriefHelpers.ts';
 
@@ -40,6 +41,8 @@ interface DashboardViewProps {
   onDismissBrief?: () => void;
   onShowBrief?: () => void;
   onContinueAnalysis?: (brief: InvestmentBrief) => void;
+  onAskCopilot?: (prompt: string) => void;
+  onOpenForensics?: () => void;
 }
 
 export function DashboardView({
@@ -53,6 +56,8 @@ export function DashboardView({
   onDismissBrief,
   onShowBrief,
   onContinueAnalysis,
+  onAskCopilot,
+  onOpenForensics,
 }: DashboardViewProps) {
   const inputs = company.inputs;
   const histYears = company.years.length ? company.years : [...HISTORICAL_YEARS];
@@ -191,7 +196,7 @@ export function DashboardView({
             </button>
           )}
         </div>
-        <span className="text-xs text-[#94a3b8]">
+        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
           {company.name} ({company.ticker}
           {mode === 'analysis' && company.exchange ? ` · ${company.exchange}` : ''}) ·{' '}
           {company.accountingStandard} ·{' '}
@@ -208,15 +213,16 @@ export function DashboardView({
       </div>
 
       {mode === 'analysis' && safeSources.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
-          <span className="text-[#f1f5f9] font-medium">Filing &amp; web sources:</span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+          <span className="font-medium" style={{ color: 'var(--text-primary)' }}>Filing &amp; web sources:</span>
           {safeSources.slice(0, 5).map((src) => (
             <a
               key={src.url}
               href={src.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline decoration-white/20 hover:text-white truncate max-w-[220px]"
+              className="underline hover:opacity-80 truncate max-w-[220px]"
+              style={{ color: 'var(--mode-accent-text)', textDecorationColor: 'var(--mode-accent-border)' }}
               title={src.title}
             >
               {src.title}
@@ -238,13 +244,17 @@ export function DashboardView({
         />
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-6 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
         {kpis.map((kpi) => (
-          <div key={kpi.label} className="panel p-4">
-            <div className="text-xs text-[#94a3b8] whitespace-nowrap">{kpi.label}</div>
-            <div className="text-[21px] font-semibold num my-1.5 text-[#f8fafc]">{kpi.value}</div>
-            <div className="flex items-center justify-between gap-2">
-              <span className={`text-[11px] num whitespace-nowrap ${kpi.positive ? 'up' : 'dn'}`}>
+          <div key={kpi.label} className="panel p-4 flex flex-col justify-between gap-2 hover:border-[var(--border-strong)]">
+            <div className="text-[11px] font-medium uppercase tracking-[0.06em] whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+              {kpi.label}
+            </div>
+            <div className="text-[21px] font-semibold num leading-tight" style={{ color: 'var(--tx-strong)' }}>
+              {kpi.value}
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className={`num whitespace-nowrap ${kpi.positive ? 'delta-pill-pos' : 'delta-pill-neg'}`}>
                 {kpi.positive ? '▲' : '▼'} {kpi.deltaText}
               </span>
               <Sparkline values={kpi.series} color={kpi.color} />
@@ -254,41 +264,41 @@ export function DashboardView({
       </div>
 
       {mode === 'analysis' && (
-        <div className="panel px-5 py-3.5 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
-          <div className="text-[11px] uppercase tracking-wider text-[#f1f5f9] font-semibold">
-            Market multiples
+        <div className="panel px-4 py-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+          <div className="text-[10.5px] uppercase tracking-[0.08em] font-semibold" style={{ color: 'var(--text-muted)' }}>
+            Market Multiples
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
             <div>
-              <span className="text-[#94a3b8] mr-1.5">Share price</span>
-              <span className="num font-semibold text-[#f1f5f9]">
+              <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>Share price</span>
+              <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>
                 {sym}
                 {formatNumber(company.assumptions.px, company.currency)}
               </span>
             </div>
             <div>
-              <span className="text-[#94a3b8] mr-1.5">Market cap</span>
-              <span className="num font-semibold text-[#f1f5f9]">
+              <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>Market cap</span>
+              <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>
                 {sym}
                 {formatNumber(multiples.marketCap, company.currency)} {unitShort}
               </span>
             </div>
             <div>
-              <span className="text-[#94a3b8] mr-1.5">P/E</span>
-              <span className="num font-semibold text-[#f1f5f9]">{formatMultiple(multiples.peRatio)}</span>
+              <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>P/E</span>
+              <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.peRatio)}</span>
             </div>
             <div>
-              <span className="text-[#94a3b8] mr-1.5">P/B</span>
-              <span className="num font-semibold text-[#f1f5f9]">{formatMultiple(multiples.pbRatio)}</span>
+              <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>P/B</span>
+              <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.pbRatio)}</span>
             </div>
             <div>
-              <span className="text-[#94a3b8] mr-1.5">EV / EBITDA</span>
-              <span className="num font-semibold text-[#f1f5f9]">{formatMultiple(multiples.evToEbitda)}</span>
+              <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>EV / EBITDA</span>
+              <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>{formatMultiple(multiples.evToEbitda)}</span>
             </div>
             {typeof company.marketMetrics?.beta === 'number' && (
               <div>
-                <span className="text-[#94a3b8] mr-1.5">Beta (1Y)</span>
-                <span className="num font-semibold text-[#f1f5f9]">
+                <span className="mr-1.5" style={{ color: 'var(--text-muted)' }}>Beta (1Y)</span>
+                <span className="num font-semibold" style={{ color: 'var(--tx-strong)' }}>
                   {company.marketMetrics.beta.toFixed(2)}
                 </span>
               </div>
@@ -432,6 +442,15 @@ export function DashboardView({
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div className="col-span-12">
+          <ForensicScorecard
+            company={company}
+            compact
+            onAskCopilot={onAskCopilot}
+            onOpenFull={onOpenForensics}
+          />
         </div>
       </div>
     </div>

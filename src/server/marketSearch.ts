@@ -14,7 +14,7 @@ import {
   type SourcePageMap,
   type WebSourceLink,
 } from '../finance/types.ts';
-import { createGeminiClient } from './gemini.ts';
+import { createGeminiClient, getGeminiModel } from './gemini.ts';
 
 export type MarketScope = 'ALL' | 'IN' | 'US';
 export type TimelinePreset = '3Y' | '5Y' | '7Y' | '10Y' | 'MAX' | 'custom';
@@ -1402,7 +1402,7 @@ export async function searchListedCompanies(
     'Include up to 6 real matching companies (exact ticker matches first). Do not invent companies.';
 
   const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
+    model: getGeminiModel(),
     input: prompt,
     tools: [{ type: 'google_search' }],
     store: false,
@@ -1414,7 +1414,7 @@ export async function searchListedCompanies(
 
   if (!parsed?.candidates) {
     const structInteraction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+      model: getGeminiModel(),
       input: `Convert these search findings into valid JSON with key "candidates":\n\n${rawText}`,
       response_format: {
         type: 'text',
@@ -1660,7 +1660,7 @@ export async function fetchWebCompanyFinancials(params: {
     `Report ALL figures in ${unitSpec}. Return ONLY valid JSON with name, ticker, market, exchange, currentPrice, sharesOutstanding, years, values, and sourcePages.`;
 
   const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
+    model: getGeminiModel(),
     input: prompt,
     tools: [{ type: 'google_search' }],
     store: false,

@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from 'react';
 import { formatNumber, getCurrencySymbol } from '../finance/engine.ts';
 
-export const CHART_PALETTE = ['#60a5fa', '#2dd4bf', '#a78bfa', '#ffffff', '#f87171'] as const;
+export const CHART_PALETTE = ['#6366f1', '#10b981', '#818cf8', '#34d399', '#f43f5e'] as const;
 
 interface SeriesBar {
   name: string;
@@ -24,11 +24,11 @@ interface TooltipState {
 
 function Legend({ items }: { items: Array<{ name: string; color: string }> }) {
   return (
-    <div className="flex flex-wrap gap-3 text-xs text-[#8a8a95] mb-1.5">
+    <div className="flex flex-wrap gap-3 text-[11px] mb-2" style={{ color: 'var(--text-secondary)' }}>
       {items.map((item) => (
         <span key={item.name} className="inline-flex items-center gap-1.5">
           <span
-            className="inline-block w-2.5 h-2.5 rounded-[2px]"
+            className="inline-block w-2 h-2 rounded-full shrink-0"
             style={{ backgroundColor: item.color }}
           />
           {item.name}
@@ -40,11 +40,17 @@ function Legend({ items }: { items: Array<{ name: string; color: string }> }) {
 
 function FloatingTip({ tip }: { tip: TooltipState | null }) {
   if (!tip) return null;
-  const left = typeof window !== 'undefined' ? Math.min(tip.x + 14, window.innerWidth - 190) : tip.x + 14;
+  const left = typeof window !== 'undefined' ? Math.min(tip.x + 14, window.innerWidth - 210) : tip.x + 14;
   return (
     <div
-      className="fixed z-50 pointer-events-none bg-[#101015] border border-[#2c2c34] rounded-[6px] px-2.5 py-1.5 text-xs whitespace-pre text-[#ecece9] shadow-lg"
-      style={{ left, top: tip.y + 14 }}
+      className="fixed z-50 pointer-events-none backdrop-blur-md border rounded-[8px] px-3 py-2 text-[11px] leading-relaxed whitespace-pre num shadow-xl"
+      style={{
+        left,
+        top: tip.y + 14,
+        background: 'var(--bg-elevated)',
+        borderColor: 'var(--border-strong)',
+        color: 'var(--text-primary)',
+      }}
     >
       {tip.text}
     </div>
@@ -113,7 +119,7 @@ export function ComboChart({
           const y = t + ph * (1 - i / 4);
           return (
             <g key={i}>
-              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 4" />
               <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
                 {formatNumber((maxVal * i) / 4, currency)}
               </text>
@@ -127,8 +133,7 @@ export function ComboChart({
             y={t}
             width={gw * (n - forecastStartIndex)}
             height={ph}
-            fill="#ffffff"
-            opacity={0.045}
+            fill="var(--chart-forecast-shade)"
           />
         )}
 
@@ -250,7 +255,7 @@ export function MultiLineChart({
           const y = t + ph * (1 - i / 4);
           return (
             <g key={i}>
-              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 4" />
               <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
                 {formatValue(mn + (span * i) / 4)}
               </text>
@@ -259,7 +264,7 @@ export function MultiLineChart({
         })}
 
         {mn < 0 && mx > 0 && (
-          <line x1={l} x2={W - r} y1={Y(0)} y2={Y(0)} stroke="#2d2d37" strokeDasharray="3 3" />
+          <line x1={l} x2={W - r} y1={Y(0)} y2={Y(0)} stroke="var(--chart-zero)" strokeDasharray="3 3" />
         )}
 
         {labels.map((label, i) => (
@@ -351,7 +356,7 @@ export function SignedBarChart({
           const y = t + ph * (1 - i / 4);
           return (
             <g key={i}>
-              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 4" />
               <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
                 {formatNumber(val, currency)}
               </text>
@@ -359,7 +364,7 @@ export function SignedBarChart({
           );
         })}
 
-        <line x1={l} x2={W - r} y1={zeroY} y2={zeroY} stroke="#2e2e38" />
+        <line x1={l} x2={W - r} y1={zeroY} y2={zeroY} stroke="var(--chart-zero)" />
 
         {bars.map((bar, i) => {
           const valid = Number.isFinite(bar.value);
@@ -389,7 +394,7 @@ export function SignedBarChart({
                 y={v >= 0 ? Math.max(12, barTop - 5) : Math.min(H - b - 4, barTop + barH + 11)}
                 className="ax num"
                 textAnchor="middle"
-                fill="#ecece9"
+                fill="var(--tx-strong)"
               >
                 {valText}
               </text>
@@ -449,7 +454,7 @@ export function StackedPercentChart({
           const y = t + ph * (1 - i / 4);
           return (
             <g key={i}>
-              <line x1={l} x2={W - r} y1={y} y2={y} stroke="#17171b" />
+              <line x1={l} x2={W - r} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 4" />
               <text x={l - 6} y={y + 3} className="ax num" textAnchor="end">
                 {(i * 25).toFixed(0)}%
               </text>
@@ -522,25 +527,65 @@ export function FootballFieldChart({
   const lo = Math.min(...all, 0) * 0.85;
   const hi = Math.max(...all, 10) * 1.1;
   const span = hi - lo || 1;
-  const X = (v: number) => 150 + ((v - lo) / span) * 468;
+  const leftGutter = 176;
+  const rightPad = 24;
+  const plotW = 640 - leftGutter - rightPad;
+  const X = (v: number) => leftGutter + ((v - lo) / span) * plotW;
+  const rowStep = 46;
+  const topOffset = 26;
+  const bottomY = topOffset + ranges.length * rowStep + 6;
+  const totalH = bottomY + 24;
+  const spotX = X(currentPrice);
 
   return (
     <div>
-      <svg viewBox="0 0 640 190" className="w-full h-auto block" role="img" aria-label="Valuation football field chart">
+      <svg
+        viewBox={`0 0 640 ${totalH}`}
+        className="w-full h-auto block"
+        role="img"
+        aria-label="Valuation football field chart"
+      >
+        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+          const gx = leftGutter + t * plotW;
+          return (
+            <line
+              key={t}
+              x1={gx}
+              x2={gx}
+              y1={topOffset - 8}
+              y2={bottomY}
+              stroke="var(--chart-grid)"
+              strokeDasharray="2 4"
+            />
+          );
+        })}
         <line
-          x1={X(currentPrice)}
-          x2={X(currentPrice)}
-          y1={6}
-          y2={176}
-          stroke="#ffffff"
+          x1={spotX}
+          x2={spotX}
+          y1={topOffset - 10}
+          y2={bottomY}
+          stroke="var(--tx-strong)"
           strokeDasharray="4 3"
+          strokeWidth={1.3}
+          opacity={0.85}
         />
-        <text x={X(currentPrice)} y={186} className="ax num" textAnchor="middle" fill="#ffffff">
+        <text
+          x={spotX}
+          y={12}
+          className="ax num"
+          textAnchor="middle"
+          fill="var(--tx-strong)"
+          style={{ fontSize: 10, fontWeight: 600 }}
+        >
+          Spot {sym}
+          {formatNumber(currentPrice, currency)}
+        </text>
+        <text x={spotX} y={bottomY + 14} className="ax num" textAnchor="middle" fill="var(--tx-strong)">
           {sym}
           {formatNumber(currentPrice, currency)}
         </text>
         {ranges.map((row, idx) => {
-          const y = 20 + idx * 52;
+          const y = topOffset + idx * rowStep;
           const [low, mid, high] = row.values;
           const valid = Number.isFinite(low) && Number.isFinite(mid) && Number.isFinite(high);
           if (!valid) return null;
@@ -548,31 +593,33 @@ export function FootballFieldChart({
           const xHigh = X(Math.max(low, high));
           return (
             <g key={row.label}>
-              <text x={0} y={y + 14} className="ax" style={{ fontSize: 11 }}>
+              <text x={0} y={y + 14} className="ax" style={{ fontSize: 11, fill: 'var(--text-secondary)' }}>
                 {row.label}
               </text>
               <rect
                 x={xLow}
                 y={y}
-                width={Math.max(2, xHigh - xLow)}
-                height={22}
+                width={Math.max(3, xHigh - xLow)}
+                height={20}
                 rx={3}
                 fill={row.color}
-                opacity={0.75}
+                opacity={0.82}
               />
-              <line x1={X(mid)} x2={X(mid)} y1={y - 3} y2={y + 25} stroke="#ffffff" strokeWidth={2} />
-              <text x={xLow} y={y + 38} className="ax num">
+              <line x1={X(mid)} x2={X(mid)} y1={y - 3} y2={y + 23} stroke="var(--tx-strong)" strokeWidth={2} />
+              <text x={Math.max(leftGutter, xLow)} y={y + 34} className="ax num">
+                {sym}
                 {formatNumber(low, currency)}
               </text>
-              <text x={xHigh} y={y + 38} className="ax num" textAnchor="end">
+              <text x={Math.min(640 - 2, xHigh)} y={y + 34} className="ax num" textAnchor="end">
+                {sym}
                 {formatNumber(high, currency)}
               </text>
               <rect
                 className="hit"
                 x={0}
-                y={y - 6}
+                y={y - 5}
                 width={640}
-                height={46}
+                height={42}
                 onMouseMove={(e) =>
                   setTip({
                     text: `${row.label}\nLow ${sym}${formatNumber(low, currency)} · Mid ${sym}${formatNumber(mid, currency)} · High ${sym}${formatNumber(high, currency)}`,

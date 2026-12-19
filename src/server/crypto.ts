@@ -1,11 +1,22 @@
 import crypto from 'node:crypto';
 
+let fallbackSecret: Buffer | null = null;
+
 function getEncryptionKey(): Buffer {
   const envSecret = process.env['ENCRYPTION_SECRET'] || process.env['SESSION_SECRET'];
-  if (!envSecret || envSecret.length < 16) {
-    throw new Error('ENCRYPTION_SECRET or SESSION_SECRET (min 16 chars) must be set.');
+  if (envSecret && envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(envSecret).digest();
   }
-  return crypto.createHash('sha256').update(envSecret).digest();
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('ENCRYPTION_SECRET (min 16 characters) must be set in production.');
+  }
+  if (!fallbackSecret) {
+    console.warn(
+      '[crypto] ENCRYPTION_SECRET is not set; using an ephemeral key. Saved provider keys will be unreadable after restart.',
+    );
+    fallbackSecret = crypto.randomBytes(32);
+  }
+  return fallbackSecret;
 }
 
 export function encryptSecret(plaintext: string): string {

@@ -339,11 +339,11 @@ export function TickerHubView({
                 const pinned = watchlistIds.includes(c.id);
                 return (
                   <tr key={c.id} className={c.id === activeCompanyId ? 'b' : ''}>
-                    <td>
-                      {c.ticker} · {c.name}
+                    <td className="max-w-[210px] truncate" title={`${c.ticker} · ${c.name}`}>
+                      <span className="font-semibold">{c.ticker}</span> · {c.name}
                     </td>
                     <td>
-                      {c.exchange ?? c.market} · {c.accountingStandard}
+                      {[c.exchange || c.market, c.accountingStandard].filter(Boolean).join(' · ')}
                     </td>
                     <td>
                       {c.years[0]}–{c.years[n]} ({c.years.length}Y)
@@ -353,7 +353,7 @@ export function TickerHubView({
                       {formatNumber(rev, c.currency)} {getShortUnitLabel(c.unitLabel)}
                     </td>
                     <td>
-                      <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center gap-1 justify-end">
                         <button
                           type="button"
                           className={`btn text-[11px] py-0.5 px-2 ${pinned ? 'act' : ''}`}

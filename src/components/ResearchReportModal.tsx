@@ -106,7 +106,7 @@ export function ResearchReportModal({
       {/* White paper institutional sheet */}
       <article
         id="research-pdf-sheet"
-        className="w-full max-w-[880px] bg-white text-[#0f172a] rounded-[6px] shadow-2xl overflow-hidden print:shadow-none print:rounded-none"
+        className="modal-enter w-full max-w-[880px] bg-white text-[#0f172a] rounded-[6px] shadow-2xl overflow-hidden print:shadow-none print:rounded-none"
       >
         <header className="bg-[#0c0d12] text-white px-6 py-5 border-b border-[#334155]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tracking-wider uppercase text-[#cbd5e1] font-semibold">

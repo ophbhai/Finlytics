@@ -671,7 +671,7 @@ export function CapabilityPreviewModal({
         aria-modal="true"
         aria-labelledby="capability-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[680px] rounded-lg border border-white/[0.14] bg-[#11141B] text-[#F4F5F7] shadow-2xl overflow-hidden"
+        className="modal-enter w-full max-w-[680px] rounded-lg border border-white/[0.14] bg-[#11141B] text-[#F4F5F7] shadow-2xl overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-start justify-between gap-4">
           <div className="min-w-0">

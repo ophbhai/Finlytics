@@ -95,9 +95,9 @@ export function LandingPreviewCard({
   const selectedStatement = security.statements[selectedCitationIdx] ?? security.statements[0];
 
   return (
-    <div className="h-full flex flex-col rounded-lg bg-[#11141B]/95 border border-white/[0.08] backdrop-blur-sm overflow-hidden">
+    <div className="h-full flex flex-col rounded-xl bg-[#11141B]/95 border border-white/[0.1] backdrop-blur-sm overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
       {/* Preview Card Header */}
-      <div className="px-5 pt-4 pb-3.5 border-b border-white/[0.08] flex items-start justify-between gap-4">
+      <div className="px-5 pt-4 pb-3.5 border-b border-white/[0.06] flex items-start justify-between gap-4 bg-[#151922]/60">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2.5 flex-wrap">
             <span className="num text-base font-semibold text-[#F4F5F7] tracking-tight">
@@ -325,7 +325,7 @@ export function LandingPreviewCard({
                   value={growthPct}
                   onChange={(e) => setGrowthPct(Number(e.target.value))}
                   aria-label="5Y revenue growth assumption"
-                  className="w-full accent-[#7FA6C9] cursor-pointer h-1.5 bg-[#1D2432] rounded-lg"
+                  className="w-full finlytics-slider"
                 />
               </label>
 
@@ -342,7 +342,7 @@ export function LandingPreviewCard({
                   value={waccPct}
                   onChange={(e) => setWaccPct(Number(e.target.value))}
                   aria-label="WACC discount rate assumption"
-                  className="w-full accent-[#7FA6C9] cursor-pointer h-1.5 bg-[#1D2432] rounded-lg"
+                  className="w-full finlytics-slider"
                 />
               </label>
             </div>
@@ -485,7 +485,7 @@ export function LandingPreviewCard({
                 value={usdInrRate}
                 onChange={(e) => setUsdInrRate(Number(e.target.value))}
                 aria-label="USD to INR exchange rate"
-                className="w-full accent-[#5EA88A] cursor-pointer h-1.5 bg-[#1D2432] rounded-lg"
+                className="w-full finlytics-slider"
               />
             </label>
 
